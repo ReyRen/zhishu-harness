@@ -1,10 +1,10 @@
 /** Native shared-model cards and editor, rendered inside the existing Harness settings shell. */
 import { useEffect, useId, type ReactNode, type SelectHTMLAttributes } from 'react'
-import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { Button, Input, Modal, IconPlusOutlineRegular, IconChevronDownOutlineRegular,
   IconSearchOutlineRegular, IconRefreshOutlineRegular, IconSparkleRegular, IconDatabaseOutlineRegular,
   IconLayersOutlineRegular, IconEyeOutlineRegular, IconMicrophoneOutlineRegular,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { platformModelRecord, platformModelType, platformModelTypes } from './platform-models-api.ts'
 import type { PlatformModelDraft } from './platform-models-draft.ts'
 import { platformModelExtra, platformModelExtraValues } from './platform-models-draft.ts'

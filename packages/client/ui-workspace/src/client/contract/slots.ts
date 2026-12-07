@@ -37,11 +37,11 @@
  * the row's Session identity; a Session binding would activate and retain
  * every listed Session.
  */
-import type { ContextMenuTarget } from '@deepseek-ai/dsh-client-ui-context-menu/client'
+import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type {
   FactoryComponentPropsOf, HostObservable, InjectFace, PropsHooks, PropsLocale, PropsRenderFactories, PropsRenderSlots,
   PropsRuntime, PropsStore, SlotHookFactory,
-} from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: pull the owner SlotMap merges into programs that resolve the
 // runtime shares below.
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
@@ -141,19 +141,7 @@ export interface SessionRowTrailingOwnerProps {
   readonly sessionId: SessionId
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
-  interface SlotFactoryMap {
-    /** Composed chooser for callers outside the workspace menus; only the selected backend uses its actions. */
-    'workspace.directoryFlow': {
-      scope: 'root'
-      props: DirectoryFlowOwnerProps & {
-        pick: () => Promise<string | null>
-        listDirectory: (path?: string, signal?: AbortSignal) => Promise<import('@deepseek-ai/dsh-api-remotes/client').DirectoryListing>
-        createDirectory: (path: string, name: string) => Promise<string>
-        t: import('@deepseek-ai/dsh-client-locale/client').Translate
-      }
-    }
-  }
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     /** Directory-flow hole under the conversation empty-state picker (declared by the WorkspacePicker entry). */
     'conversation.hero.workspace.directoryFlow': { kind: 'single'; scope: 'root'; owner: DirectoryFlowOwnerProps }
@@ -293,7 +281,8 @@ export type WorkspaceBrowserInjected = {
   settleWorkspaceAction: () => void
   hooks: DirectoryPickingInjected['hooks'] & {
     workspaceActionRequest: HostObservable<WorkspaceActionRequest | null>
-    contextMenuTarget: HostObservable<ContextMenuTarget | null>
+    /** Instance id of the element that opened the shared context menu. */
+    contextMenuOpener: HostObservable<string | null>
     /**
      * Fixed Host facts, reached through a hook rather than injected as values:
      * the renderer memoizes an entry's inject result for the registration's
@@ -303,10 +292,10 @@ export type WorkspaceBrowserInjected = {
     hostInfo: HostObservable<RemoteHostFacts>
     workspaceShortcuts: HostObservable<WorkspaceShortcutState>
     shortcuts: HostObservable<readonly ShortcutCatalogEntry[]>
-    /** Bumps when the sidebar session scope changes. */
+    /** Revision counter that bumps whenever the workbench session visibility filter changes. */
     sessionVisibility: HostObservable<number>
   }
-  /** True when the Session belongs in the current sidebar scope. */
+  /** Whether a session should appear in the main workspace browser. */
   isSessionVisible: (sessionId: SessionId) => boolean
   /** Open the browser search and focus its input. */
   requestSearch: () => void
@@ -372,6 +361,12 @@ export type SessionRowActionProps<Injected extends object = object> =
 export type RowToast =
   | { kind: 'archived'; sessionId: SessionId; message?: string; tone?: 'success' | 'warning' }
   | { kind: 'stoppedAndArchived'; sessionId: SessionId; message?: string; tone?: 'success' | 'warning' }
+  /** A Workspace's Sessions were archived together; `count` is how many this action archived. */
+  | { kind: 'workspaceSessionsArchived'; count: number }
+  /** Archiving a Workspace's Sessions was refused because `count` of them still run work. */
+  | { kind: 'workspaceSessionsActive'; count: number }
+  /** Archiving a Workspace's Sessions failed for any other reason. */
+  | { kind: 'workspaceSessionsArchiveFailed' }
   | { kind: 'readingFailed' }
   | { kind: 'sessionIdCopied' }
   | { kind: 'sessionIdCopyFailed' }

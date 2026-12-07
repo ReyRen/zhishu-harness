@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm'
 import * as React from 'react'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
-import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
+import * as primitives from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 it('opens settings without a Desktop launcher only for the trusted knowledge frame and releases its listeners on unmount', async () => {
   const disposers: Array<() => void> = []

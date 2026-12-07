@@ -1810,7 +1810,7 @@ window.__ModuleLoader__.load({
     function WorkspaceDirectoryPicker({ service, renderFactorySlot }) {
       useWorkbench(service)
       const request = service.directoryRequest
-      return request ? renderFactorySlot('workspace.directoryFlow', request) : null
+      return request ? renderFactorySlot('directory.browser', request) : null
     }
     function Button({ children, primary, ...props }) { return h('button', { type: 'button', className: `dshWbBtn${primary ? ' dshWbPrimary' : ''}`, ...props }, children) }
     function Notice({ service, showCatalogStatus = false }) {

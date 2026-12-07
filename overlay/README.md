@@ -48,4 +48,4 @@ Copy this directory structure for another capability. Keep its patch outside the
 
 Custom workbench frames mount their business panel when first opened, so canvas editors initialize with visible dimensions. Once opened, the panel stays mounted across switches to preserve its local state.
 
-Workbench workspace creation uses the composed `workspace.directoryFlow` factory: remote Web opens the directory browser, and Desktop uses its native chooser. Cancelling the dialog or navigating away settles the request without creating a Workspace or Session; late picker results are ignored.
+Workbench workspace creation uses the composed `directory.browser` factory: remote Web opens the directory browser, and Desktop uses its native chooser. Cancelling the dialog or navigating away settles the request without creating a Workspace or Session; late picker results are ignored.

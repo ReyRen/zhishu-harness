@@ -3,5 +3,5 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write overlay/README.md
 /overlay:
-  en: 4eb1a87743070c0b
-  zh: d941fb407b4addf9
+  en: 47cc70324e466685
+  zh: fa3c836de4970d50

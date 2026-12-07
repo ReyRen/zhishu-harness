@@ -22,6 +22,7 @@ import {
   installFailLoud,
   loadProfile,
   reportSkippedBundles,
+  reportBundlePluginWarnings,
   PluginPackages,
   PROFILE_PATCH_FILENAME,
   resolveProfileDir,
@@ -291,6 +292,7 @@ async function composeProfile(
     : fileURLToPath(new URL('../../desktop-host/package.json', import.meta.url)))
   const resolutionOptions = { installAnchor, profile }
   const resolution = await createRuntimeResolution(resolutionOptions)
+  reportBundlePluginWarnings(NAME, resolution)
   return { profile, installAnchor, resolution, overlayPaths: [...platformPatches, ...patchFiles].map(file => resolve(file)) }
 }
 
