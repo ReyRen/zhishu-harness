@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url'
 const source = await readFile(new URL('../../overlay/workbenches/client.js', import.meta.url), 'utf8')
 const React = createRequire(new URL('../../apps/web/package.json', import.meta.url))('react')
 const require = createRequire(new URL('../../apps/web/package.json', import.meta.url))
-const { SlotCore } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-client-ui-slots')).href)
+const { SlotCore } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-client-ui-slots/client')).href)
 let Workbenches
 let apply
 runInNewContext(source, {
