@@ -37,7 +37,11 @@ async function fixture(t) {
   const session = { choice: ['own', 'shared'] }
   await apply({
     effect(setup) { const cleanup = setup(); if (typeof cleanup === 'function') cleanups.push(cleanup) },
-    tools: { register(tool) { tools.set(tool.name, tool) } },
+    agents: { get() { return undefined }, list() { return [] } },
+    tools: {
+      register(tool) { tools.set(tool.name, tool) },
+      include(registry) { for (const tool of registry.getAll()) tools.set(tool.name, tool); return () => { tools.clear() } },
+    },
     systemPrompt: { context() { return () => {} } },
     on() { return () => {} },
     commands: { register() { return () => {} } },
