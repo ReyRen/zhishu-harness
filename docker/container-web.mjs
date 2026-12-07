@@ -60,14 +60,42 @@ try {
   await waitForService('http://127.0.0.1:4874/workbenches.json', owner.signal)
   const { DSH_WEB_PORT: webPort = '3080', DSH_INTERNAL_PORT: internalPort = '3081', DSH_PUBLIC_AUTHORITY: authority } = process.env
   if (!authority) throw new Error('DSH_PUBLIC_AUTHORITY is required')
-  owner.start('socat', [`TCP-LISTEN:${internalPort},fork,reuseaddr,bind=0.0.0.0`, `TCP:127.0.0.1:${webPort}`])
-  owner.start(process.execPath, [join(root, 'apps/cli/lib/bin.js'), '--profile', 'web',
+  const web = owner.start(process.execPath, [join(root, 'apps/cli/lib/bin.js'), '--profile', 'web',
     '--patch', join(root, 'docker/office.cordis.patch.yml'), '--host', '127.0.0.1', '--port', webPort,
     '--trusted-host', authority, '--no-open'], {
+    stdio: ['inherit', 'pipe', 'inherit'],
     env: { ...process.env, DSHM_REGISTRY_URL: 'http://127.0.0.1:4874/plugins.json', DSHM_NPM_MIRROR: registry,
       npm_config_auto_install_peers: 'false', pnpm_config_auto_install_peers: 'false',
       NPM_CONFIG_AUTO_INSTALL_PEERS: 'false', PNPM_CONFIG_AUTO_INSTALL_PEERS: 'false' },
   })
+  // Open the proxied healthcheck port only after Web has finished plugin startup and flushed its launch token line.
+  await new Promise((resolve, reject) => {
+    let buffer = ''
+    let settled = false
+    const finish = fn => value => {
+      if (settled) return
+      settled = true
+      owner.signal.removeEventListener('abort', onAbort)
+      fn(value)
+    }
+    const onReady = finish(resolve)
+    const onAbort = finish(() => reject(owner.signal.reason))
+    if (owner.signal.aborted) { onAbort(); return }
+    owner.signal.addEventListener('abort', onAbort, { once: true })
+    web.stdout.on('data', chunk => {
+      if (settled) {
+        process.stdout.write(chunk)
+        return
+      }
+      buffer = (buffer + chunk.toString('utf8')).slice(-4096)
+      if (/dsh web:\s+\S+\?token=[A-Za-z0-9_-]{20,256}\r?\n/u.test(buffer)) {
+        process.stdout.write(chunk, () => onReady())
+        return
+      }
+      process.stdout.write(chunk)
+    })
+  })
+  owner.start('socat', [`TCP-LISTEN:${internalPort},fork,reuseaddr,bind=0.0.0.0`, `TCP:127.0.0.1:${webPort}`])
   await new Promise(resolve => {
     if (owner.signal.aborted) resolve()
     else owner.signal.addEventListener('abort', resolve, { once: true })
