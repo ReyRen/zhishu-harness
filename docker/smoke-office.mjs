@@ -67,7 +67,7 @@ try {
     assert.equal(skill.provider, 'dsh-office')
     assert.ok(skill.resourceBase.path.startsWith(join(repository, 'packages/skill/skill-office/assets') + '/'))
   }
-  assert.deepEqual(office.tools, ['office_render', 'office_convert', 'office_recalculate'])
+  assert.deepEqual(office.tools, ['document_render', 'document_convert', 'document_recalculate'])
   const execute = (command, args) => execFileSync(command, args, {
     cwd: root, env: environment, encoding: 'utf8', timeout: 180_000, maxBuffer: 8 * 1024 * 1024,
   })

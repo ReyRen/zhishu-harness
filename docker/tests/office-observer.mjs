@@ -28,8 +28,17 @@ export function apply(ctx) {
         meta: { cwd: message.directory, agentPreset: 'standard' } })
       try {
         await ctx.agentPresets.mount(handle.agent.ctx)
-        const tools = ['office_render', 'office_convert', 'office_recalculate']
-        for (const name of tools) assert.ok(ctx.tools.get(name, handle.agent), `Standard preset must register ${name}`)
+        const tools = ['document_render', 'document_convert', 'document_recalculate']
+        for (const name of tools) {
+          assert.equal(ctx.tools.get(name, handle.agent), undefined, `${name} must stay hidden before loading office skill`)
+        }
+        const loaded = await ctx.tools.execute({
+          agent: handle.agent,
+          signal: AbortSignal.timeout(10_000),
+          calls: [{ type: 'tool-call', id: 'office-skill-load', name: 'skill', arguments: JSON.stringify({ name: 'office' }) }],
+        })
+        assert.equal(loaded.results[0]?.result.isError, false, 'Loading the shipped office skill must succeed')
+        for (const name of tools) assert.ok(ctx.tools.get(name, handle.agent), `Standard preset must admit ${name} after loading office skill`)
         const source = async (extension) => {
           const path = join(message.directory, `sample.${extension}`)
           const info = await stat(path)

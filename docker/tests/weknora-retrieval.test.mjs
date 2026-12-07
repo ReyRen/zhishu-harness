@@ -9,8 +9,8 @@ const imageURL = './api/zhishu-knowledge/image?kb=own&ref=resource%3A%2F%2FAbcde
 
 async function fixture(t, options = {}) {
   const state = { revoked: false, filtered: false, broken: false, beforeDocuments: undefined }
-  const calls = [], tools = new Map(), cleanups = []
-  let provider, preStep, notify
+  const calls = [], tools = new Map(), cleanups = [], changeListeners = []
+  let provider, preStep, includedRegistry
   const backend = createServer((request, response) => {
     void (async () => {
       const url = new URL(request.url, 'http://localhost')
@@ -72,12 +72,20 @@ async function fixture(t, options = {}) {
   await apply({
     effect(setup) { const dispose = setup(); if (dispose) cleanups.push(dispose) },
     on(name, listener) { if (name === 'agent/pre-step') preStep = listener; return () => {} },
-    tools: { register(tool) { tools.set(tool.name, tool) } },
+    agents: { get: id => id === agent.id ? agent : undefined, list: () => [agent] },
+    tools: {
+      register(tool) { tools.set(tool.name, tool) },
+      include(registry) {
+        includedRegistry = registry
+        for (const tool of registry.getAll()) tools.set(tool.name, tool)
+        return () => { includedRegistry = undefined; tools.clear() }
+      },
+    },
     systemPrompt: { context(value) { provider = value; return () => {} } },
     commands: { register() { return () => {} } },
     sessionProjections: {
       async register() { return { stateOf: value => ({ selection: { knowledgeBaseIds: value.choice } }) } },
-      onChanged(listener) { notify = listener; return () => {} },
+      onChanged(listener) { changeListeners.push(listener); return () => {} },
     },
     connection: { fetch: { register() { return () => {} } } },
     get(name) { return name === 'attachments' ? { readImageRequest: async () => ({
@@ -91,9 +99,10 @@ async function fixture(t, options = {}) {
       ...(image ? [{ type: 'image', attachment: { width: 4, height: 4 } }] : []),
     ] }] }))
   const execute = (name, args) => tools.get('weknora_' + name).execute(args, { agent, callId: 'call', signal: AbortSignal.timeout(5000) })
-  return { state, calls, session, context, snapshot, prepare, execute, tools,
+  return { state, calls, session, agent, context, snapshot, prepare, execute, tools,
+    visibleTool: name => includedRegistry?.get(name, agent),
     unload: () => { for (const cleanup of [...cleanups].reverse()) cleanup() },
-    notify: () => notify(session, 'zhishuKnowledge') }
+    notify: () => { for (const listener of changeListeners) listener(session, 'zhishuKnowledge') } }
 }
 
 test('unselected questions make no backend calls; ordinary selected questions receive bounded evidence before the model', async t => {

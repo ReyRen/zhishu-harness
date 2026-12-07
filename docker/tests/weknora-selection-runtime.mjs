@@ -2,16 +2,27 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
-import { SESSION_FORMAT_VERSION } from '../../packages/core/session/lib/index.js'
+import { buildSessionHeader, SESSION_FORMAT_VERSION } from '../../packages/core/session/lib/index.js'
 import SessionStore from '../../packages/core/session-store/lib/index.js'
+import PersistedSessionDataService from '../../packages/session/session-data-persisted/lib/index.js'
 import SessionProjectionRegistry from '../../packages/session/session-projection/lib/index.js'
 import { installSelection, selectionProjection } from '../../overlay/weknora/selection.mjs'
 
 test('real Session projections gate new calls, cancel active retrieval after clearing, and stop work on unload', { timeout: 5000 }, async t => {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   t.after(() => ctx.fiber.dispose())
+  const createSession = async id => {
+    const data = await ctx.sessionData.create(buildSessionHeader(id))
+    const session = ctx.sessions.prepare(data, { mode: 'create' })
+    await data.flush()
+    const detach = ctx.sessions.enter(session)
+    ctx.sessions.announce(session)
+    t.after(async () => { await data.close(); detach() })
+    return session
+  }
   let command, revoked = false, catalogs = 0
   const selection = await installSelection({
     sessionProjections: ctx.sessionProjections,
@@ -22,7 +33,7 @@ test('real Session projections gate new calls, cancel active retrieval after cle
     signal.throwIfAborted(); catalogs++
     return revoked ? [] : [{ id: 'kb-a', name: 'A' }, { id: 'kb-b', name: 'B' }]
   } }, [])
-  const session = ctx.sessions.create()
+  const session = await createSession('selection-primary')
   const agent = { id: session.id, session }
   const exec = { agent, signal: AbortSignal.timeout(4000) }
   await assert.rejects(selection.run(exec, () => assert.fail('unselected retrieval started')), { code: 'knowledge_selection_required' })
@@ -38,7 +49,7 @@ test('real Session projections gate new calls, cancel active retrieval after cle
   assert.equal((await choose('kb-c')).kind, 'error', 'unavailable choices cannot expand selection')
   await choose('kb-a kb-b')
   assert.deepEqual(selection.selectionOf(agent), ['kb-a', 'kb-b'])
-  const other = ctx.sessions.create()
+  const other = await createSession('selection-other')
   assert.deepEqual(selection.selectionOf({ id: other.id, session: other }), [])
   const start = Promise.withResolvers()
   const active = selection.run(exec, (_id, signal) => new Promise((resolve, reject) => {

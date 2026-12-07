@@ -29,14 +29,11 @@ export function apply(ctx) {
         const managed = ctx.commands.find(handle.agent, 'knowledge') !== undefined
         const enhanced = managed && ctx.tools.get('weknora_overview') !== undefined
         const planned = plannedCalls(enhanced, message.knowledgeBaseId)
-        const resolveTools = () => ctx.tools.resolve({ agent: handle.agent,
-          modelSelection: { provider: 'weknora-smoke', model: 'weknora-smoke' }, signal: AbortSignal.timeout(5_000) })
         if (managed) {
-          const before = await resolveTools()
-          try { for (const [name] of planned) assert.equal(before.view(handle.agent).has(name), false, 'Unselected KB tools are absent') }
-          finally { before.dispose() }
+          for (const [name] of planned) assert.equal(ctx.tools.get(name, handle.agent), undefined, 'Unselected KB tools are absent')
           const selected = await ctx.commands.execute(handle.agent, `/knowledge ${message.knowledgeBaseId}`, [], AbortSignal.timeout(5_000))
           assert.equal(selected.result.kind, 'success')
+          for (const [name] of planned) assert.ok(ctx.tools.get(name, handle.agent), 'Selected KB tools are visible')
         }
         handle.agent.followup(createUserMessage({ source: { kind: 'user' },
           content: [{ type: 'text', text: 'Consult the knowledge base and explain the backup policy.' }] }))
@@ -63,9 +60,7 @@ export function apply(ctx) {
         if (managed) {
           const disabled = await ctx.commands.execute(handle.agent, '/knowledge off', [], AbortSignal.timeout(5_000))
           assert.equal(disabled.result.kind, 'success')
-          const after = await resolveTools()
-          try { for (const [name] of planned) assert.equal(after.view(handle.agent).has(name), false, 'Clearing hides KB tools again') }
-          finally { after.dispose() }
+          for (const [name] of planned) assert.equal(ctx.tools.get(name, handle.agent), undefined, 'Clearing hides KB tools again')
           await assert.rejects(ctx.tools.get('weknora_search').execute({ query: 'not selected' },
             { agent: handle.agent, callId: 'unselected-probe', signal: AbortSignal.timeout(5_000) }), { code: 'knowledge_selection_required' })
         }

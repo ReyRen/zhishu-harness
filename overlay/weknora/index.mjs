@@ -1,7 +1,8 @@
 /** Adapt the installed WeKnora tools to the platform user's verified SSO session. */
+import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { createTools, resolveConfig, WeknoraClient } from '@wxg-prc-cpg/dsh-weknora'
 import { createKnowledgeRuntime } from './runtime.mjs'
-import { AccessibleKnowledgeClient, installSelection, knowledgeRequestID, SelectedKnowledgeClient, selectedArguments } from './selection.mjs'
+import { AccessibleKnowledgeClient, installSelection, knowledgeRequestID, SelectedKnowledgeClient, selectedArguments, SELECTION_KEY } from './selection.mjs'
 import { executeKnowledgeTool, installKnowledgeContext, knowledgeTool, overviewTool } from './retrieval.mjs'
 import { wikiReadTool } from './wiki.mjs'
 import { KNOWLEDGE_IMAGE_ROUTE, knowledgeImageHandler } from './media.mjs'
@@ -53,19 +54,33 @@ export async function apply(ctx, config) {
     read_document: 'Read a document belonging to the user-selected knowledge bases, using its knowledge_id from retrieval.',
     ask: 'Ask WeKnora to compose a cited answer using only the user-selected knowledge bases. Uses a fresh scoped RAG session; custom agents, prior session IDs and web search are not allowed.',
   }
+  const tools = new AgentToolRegistry()
+  const toolNames = []
+  const registerTool = (definition, label) => {
+    toolNames.push(definition.name)
+    ctx.effect(() => tools.register(definition), label)
+  }
   for (const definition of createTools(new WeknoraClient(proxied), proxied)) {
     const selected = knowledgeTool({ ...definition,
       description: descriptions[definition.name.slice(resolved.toolPrefix.length + 1)] }, resolved)
-    ctx.tools.register({ ...selected,
+    registerTool({ ...selected,
       execute(args, context) {
         return run(context, (client, signal, config) => {
           const current = createTools(client, config).find(tool => tool.name === definition.name)
           return executeKnowledgeTool(current, client, selectedArguments(args, client.knowledgeBaseIds), { ...context, signal }, config)
         })
       },
-    }, { when: ({ agent }) => selection.selectionOf(agent).length > 0 })
+    }, `knowledge: ${definition.name}`)
   }
-  ctx.tools.register(overviewTool(resolved, run), { when: ({ agent }) => selection.selectionOf(agent).length > 0 })
-  ctx.effect(() => ctx.tools.register(wikiReadTool(resolved, run), { when: ({ agent }) => selection.selectionOf(agent).length > 0 }),
-    'knowledge: Wiki page reader')
+  registerTool(overviewTool(resolved, run), 'knowledge: overview')
+  registerTool(wikiReadTool(resolved, run), 'knowledge: Wiki page reader')
+  ctx.tools.include(tools)
+  const sync = agent => { tools.set(agent, selection.selectionOf(agent).length > 0 ? toolNames : []) }
+  ctx.effect(() => ctx.sessionProjections.onChanged((session, key) => {
+    if (key !== SELECTION_KEY) return
+    const agent = ctx.agents.get(session.id)
+    if (agent?.session === session) sync(agent)
+  }), 'knowledge: sync selected tools')
+  ctx.on('agent/created', ({ agent }) => { sync(agent) })
+  for (const agent of ctx.agents.list()) sync(agent)
 }
