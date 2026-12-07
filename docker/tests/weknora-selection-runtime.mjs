@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
-import SessionStore, { SESSION_FORMAT_VERSION } from '../../packages/core/session/lib/index.js'
+import { SESSION_FORMAT_VERSION } from '../../packages/core/session/lib/index.js'
+import SessionStore from '../../packages/core/session-store/lib/index.js'
 import SessionProjectionRegistry from '../../packages/session/session-projection/lib/index.js'
 import { installSelection, selectionProjection } from '../../overlay/weknora/selection.mjs'
 
