@@ -20,6 +20,7 @@ overlay/
 │   ├── index.js           Host row so the client bundle loads
 │   └── client.js          Browser: occupy welcome-notice and complete it immediately
 ├── platform-account/      Desktop only: platform user on the conversation sidebar. Settings and sign-out live in that menu
+├── reply-language/        Final answer language for Web and Desktop conversations
 ├── running-status/        Running mark, “Thinking”, conversation scrollbar
 │   ├── cordis.patch.yml   Insert this plugin
 │   ├── package.json       Declare dsh.client
@@ -43,6 +44,10 @@ overlay/
 `meow-memory` 为所有 Web profile 加载两个私有装配环境中锁定的同一版本。平台 Web 和 Desktop 使用私有 Host 清单建立官方安装包表，其中包括这些插件及其共享的核心依赖。全局状态使用 DSH-home 存储，项目数据库留在各工作区中。overlay 的标准 `package.json` 组合包声明允许 profile 自行安装的组合包替代默认插入，不会重复注册。市场 overlay 也使用同样的声明。它不写入私有源目录。持久化位置和离线验证见[容器记忆说明](../docker/README.zh.md#default-memory)。
 
 [WeKnora overlay](weknora/README.zh.md) 向所有 Web 和 Desktop 对话提供知识库工具，无需用户安装。它使用的后端凭证与浏览器 SSO 分开配置。
+
+[答复语言插件](reply-language/README.zh.md) 提醒模型，即使检索到的资料是英文，也用简体中文回答中文问题。用户明确指定的其他语言、翻译目标和输出格式优先。这条规则也适用于聊天预设，并保留用户消息与模型输出原文。
+
+构建后，若本地模型服务在 `http://127.0.0.1:LOCAL_PORT/v1/chat/completions` 接受免密请求，可运行 `node docker/smoke-reply-language.mjs LOCAL_PORT MODEL` 验收真实模型。这项可选检查发送三条固定测试问题，每次最多输出 128 个 token，分别验证中文提问、明确要求英文作答和依据英文资料用中文回答。检查不读取用户对话或凭据。Docker 构建仍使用离线检查。
 
 新增能力时可沿用此目录结构，不要把补丁写进官方的 `cordis.patch.yml`。官方界面如何区分插件，以及无外网部署时应把插件放在哪里，见 [plugin-secondary-development.md](./plugin-secondary-development.md)。桌面壳登录、工作空间、Windows 打包，以及网页和桌面的会话落在哪，见 [desktop-secondary-development.md](./desktop-secondary-development.md)。在官方 Harness 内增加工作台时的概念和边界，见 [workbench-concept.md](./workbench-concept.md)。
 

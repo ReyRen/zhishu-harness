@@ -178,6 +178,14 @@ async function probe(user, installed = false, sso = false) {
     })
     assert.equal(result.unloaded, true)
     assert.equal(result.selectionRequired, !installed)
+    const sections = firstPrompt.messages.flatMap(message => message.source?.kind === 'runtime-context'
+      ? message.source.sections ?? [] : [])
+    const language = sections.findIndex(section => section.name === 'zhishu:reply-language')
+    assert.ok(language >= 0, 'every Web profile includes the reply preference')
+    if (!installed) {
+      const knowledge = sections.findIndex(section => section.name === 'knowledge:selected')
+      assert.ok(knowledge >= 0 && knowledge < language, 'the language rule follows the selected knowledge')
+    }
     assert.equal(JSON.stringify(result).includes(`smoke-user-${user}`), false, 'Credentials never reach the transcript')
     if (process.env.DSH_KNOWLEDGE_PROMPT_CAPTURE_DIRECTORY) {
       const destination = process.env.DSH_KNOWLEDGE_PROMPT_CAPTURE_DIRECTORY

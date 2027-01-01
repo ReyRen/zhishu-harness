@@ -110,6 +110,14 @@ try {
     child.on('message', message => { if (message.error) reject(new Error(message.error)); else if (message.models) resolve(message.models) })
   })
   assert.equal(result.answer, 'UNIFIED_MODELS_OK'); assert.equal(calls.length, 2)
+  for (const { messages } of calls) {
+    const received = messages.some(({ role, content }) => {
+      if (role !== 'user') return false
+      const text = Array.isArray(content) ? content.map(part => part.text).join('') : content
+      return text?.includes('中文提问时，用简体中文回答')
+    })
+    assert.ok(received, 'the unified model receives the reply preference before and after a tool call')
+  }
   console.log(JSON.stringify({ unifiedModels: result, modelCalls: calls.length, nativeOwnerAuthentication: true, credentialsExported: false }))
 } catch (error) {
   console.error(logs); throw error
