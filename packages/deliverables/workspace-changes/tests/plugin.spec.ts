@@ -26,11 +26,11 @@ const signal = new AbortController().signal
 async function boot(config: Partial<WorkspaceChanges.Config> = {}) {
   const ctx = new Context()
   cleanups.push(() => ctx.fiber.dispose())
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(LocalSubprocessRuntime)
-  await ctx.plugin(LocalFileSystem)
-  const fiber = await ctx.plugin(WorkspaceChanges, config as WorkspaceChanges.Config)
+  await ctx.use(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(LocalSubprocessRuntime)
+  await ctx.use(LocalFileSystem)
+  const fiber = await ctx.use(WorkspaceChanges, config as WorkspaceChanges.Config)
   return { ctx, fiber }
 }
 
@@ -169,7 +169,7 @@ describe('workspace-changes in a repository', () => {
     expect(await diff(0)).toBeUndefined()
   })
 
-  it('ignores file-tool calls bound to a non-local environment', async () => {
+  it('ignores file-tool calls bound to a non-local host', async () => {
     const cwd = await repository()
     const { ctx } = await boot()
     const processPath = vi.spyOn(ctx.fs, 'processPath')
@@ -178,7 +178,7 @@ describe('workspace-changes in a repository', () => {
     await settle(ctx, session)
     // The remote target names a local path, so a capture would list it as an ignored file.
     const target = await ctx.fs.resolve('.env', { cwd })
-    const actor = { agent: { session }, name: 'write', arguments: {}, environment: 'build-host' }
+    const actor = { agent: { session }, name: 'write', arguments: {}, host: 'build-host' }
     await ctx.waterfall('tools/pre-execute', actor as never, () => Promise.resolve(undefined as never))
     await ctx.waterfall('fs/write-intent', target, actor, () => undefined)
     await writeFile(join(cwd, '.env'), 'A=1\n')
@@ -304,6 +304,24 @@ describe('workspace-changes in a repository', () => {
     expect(await ctx.workspaceChanges.diff(session.id, announcedSeq(session), 2, signal)).toBeUndefined()
   })
 
+  it.each(['start', 'end'])('keeps file-tool changes when filter discovery fails at turn %s', async (phase) => {
+    const cwd = await repository()
+    const { ctx } = await boot()
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('filters'), meta: { cwd } })
+    const invalid = () => git(cwd, 'config', 'filter.a=b.required', 'true')
+    if (phase === 'start') invalid()
+    startTurn(session, 1)
+    await settle(ctx, session)
+    if (phase === 'end') invalid()
+    await mutate(ctx, session, 1, 'write', { file_path: 'y.txt', content: 'y\n' }, 'y.txt', () => writeFile(join(cwd, 'y.txt'), 'y\n'))
+    endTurn(session, 1)
+    await settle(ctx, session)
+    expect(changes(ctx, session)).toMatchObject([{ files: [{ display: 'y.txt', added: 1 }] }])
+    expect(changes(ctx, session)[0]?.snapshot).toBeUndefined()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Git filters'))
+  })
+
   it('warns and skips the turn when its git work fails', async () => {
     const cwd = await repository()
     const { ctx } = await boot()
@@ -348,11 +366,11 @@ describe('workspace-changes in a repository', () => {
   it('rejects non-positive bounds at load', async () => {
     const ctx = new Context()
     cleanups.push(() => ctx.fiber.dispose())
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(LocalSubprocessRuntime)
-    await ctx.plugin(LocalFileSystem)
-    await expect(ctx.plugin(WorkspaceChanges, { maxFiles: 0 } as WorkspaceChanges.Config)).rejects.toThrow('positive integer maxFiles')
-    await expect(ctx.plugin(WorkspaceChanges, { diffTimeoutMs: 1.5 } as WorkspaceChanges.Config)).rejects.toThrow('positive integer diffTimeoutMs')
+    await ctx.use(SessionStore)
+    await ctx.use(LocalSubprocessRuntime)
+    await ctx.use(LocalFileSystem)
+    await expect(ctx.use(WorkspaceChanges, { maxFiles: 0 } as WorkspaceChanges.Config)).rejects.toThrow('positive integer maxFiles')
+    await expect(ctx.use(WorkspaceChanges, { diffTimeoutMs: 1.5 } as WorkspaceChanges.Config)).rejects.toThrow('positive integer diffTimeoutMs')
   })
 })
 

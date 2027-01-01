@@ -25,7 +25,9 @@ import {
   getDshRuntimeVersion, ResolutionRestartRequired,
   assertBundlePlatform, UnsupportedBundlePlatformError,
 } from '@deepseek-ai/dsh-app-boot'
-import { OPTIONAL_BUNDLES, OFFICIAL_ON_DEMAND_CATALOG, PROTECTED_PLUGINS } from '@deepseek-ai/dsh-official-bundles'
+import {
+  OPTIONAL_BUNDLES, OFFICIAL_ON_DEMAND_CATALOG, PROTECTED_PLUGINS, cordisPackageAlias,
+} from '@deepseek-ai/dsh-official-bundles'
 import type {} from '@deepseek-ai/dsh-hmr'
 import type { ProfileContext, ProfileManifest, RuntimeResolution } from '@deepseek-ai/dsh-app-boot'
 import type { PluginLocalizedMeta } from '@deepseek-ai/dsh-package-manifest'
@@ -43,7 +45,8 @@ import { checkGitConnection, checkGithubConnection, type GithubConnectionFailure
 import { chooseGitTransport, sshGitSpec } from './git-transport.ts'
 import { newerVersions, VERSION_FIELDS, VERSION_LIST_FIELDS, versionFacts } from './versions.ts'
 import type {
-  BundleDetail, BundleInfo, BundleRowInfo, ChangeResult, InspectOptions, InstallBundleOptions, ListVersionsOptions, ManagementError,
+  BundleDetail, BundleInfo, BundleRowInfo, ChangeResult, InspectOptions, InstallBundleOptions, ListBundlesOptions, ListVersionsOptions,
+  ManagementError,
   PackageResult, PluginChange, PluginEntryId, PluginInfo, PluginInstallCancellation, PluginInstallProgress, PluginInstallRequestId,
   PluginRegistries, PluginSpecInspection, PluginUpdateResult, PluginUpdateStep, PluginVersion, PluginVersionList, Registry,
   RegistryAttempt, UpdateBundleOptions,
@@ -109,6 +112,12 @@ const ANSI_SEQUENCE = /\x1b\[[0-9;]*m/g
 
 /** Preserve the exact observed diagnostic, including non-Error failures. */
 function messageOf(error: unknown): string { return error instanceof Error ? error.message : String(error) }
+
+/** Whether management needs a plugin package, under either name of an aliased Cordis package pair. */
+function isProtectedPlugin(name: string): boolean {
+  const alias = cordisPackageAlias(name)
+  return PROTECTED_PLUGINS.has(name) || (alias !== undefined && PROTECTED_PLUGINS.has(alias))
+}
 
 /** An expected refusal keeps its code; anything else becomes an operation error carrying its exact diagnostic. */
 function managementError(error: unknown): ManagementError {
@@ -407,7 +416,7 @@ export class PluginManager extends TypertRemoteService {
     ctx.effect(() => installPluginReference(
       ctx,
       {
-        listBundles: names => Promise.resolve().then(() => this.listing(new Set(names))),
+        listBundles: names => this.listBundles({ names }),
         readInventory: () => readPluginInventory(ctx, (specifier, parentURL) => this.metaOf(specifier, parentURL)),
         bundleDir: name => resolveBundleDir('dsh', name, this.profile.installAnchor, this.profile.dir),
         profile: this.profile,
@@ -438,7 +447,7 @@ export class PluginManager extends TypertRemoteService {
   }
 
   private async listedBundle(name: string): Promise<BundleInfo> {
-    const bundle = (await this.listBundles()).find(candidate => candidate.name === name)
+    const [bundle] = await this.listBundles({ names: [name] })
     if (bundle === undefined) throw new RemoteError('plugin-manager/unknown-bundle', `No such bundle: ${name}`, { name })
     return bundle
   }
@@ -502,7 +511,7 @@ export class PluginManager extends TypertRemoteService {
       const actual = [...this.ctx.loader.entries()].find(row => row.id === entry.entryId)
       const candidates = rows.filter(row => row.id === actual?.options.id)
       const candidate = candidates[0]
-      if (PROTECTED_PLUGINS.has(entry.moduleName) || entry.entryId === this.ownerEntryId) {
+      if (isProtectedPlugin(entry.moduleName) || entry.entryId === this.ownerEntryId) {
         return { ...entry, readOnlyReason: 'management-required' as const }
       }
       if (candidate === undefined || candidates.length > 1 || candidate.name !== entry.moduleName
@@ -515,15 +524,16 @@ export class PluginManager extends TypertRemoteService {
 
   /** Read installed, installation-provided, and offline Official catalog bundles, plus selected non-bundle names.
    * A dependency without a bundle patch is listed, as a `not-bundle` problem, only while it is selected.
+   * @param options - `names` limits the listing to those packages; absent, every bundle.
    * @returns Package versions, manifest descriptions, the installable spec of profile dependencies, rows, optional
    * display metadata, activation selections, whether the installation offers the bundle, and removal availability.
    * @throws {PluginManagerError} `PLUGIN_MANAGER_PROFILE_READ_FAILED` to in-process callers when a profile or
    *   installation manifest cannot be read; Remote callers receive `gateway/internal`.
    */
   @Remote
-  listBundles(): Promise<BundleInfo[]> {
+  listBundles(options?: ListBundlesOptions): Promise<BundleInfo[]> {
     // The profile reads throw synchronously; starting from a resolved promise reports that as a rejection.
-    return Promise.resolve().then(() => this.listing())
+    return Promise.resolve().then(() => this.listing(options?.names === undefined ? undefined : new Set(options.names)))
   }
 
   /** The `listBundles()` records, limited to `only` when given; each named record equals its full-listing record. */
@@ -572,7 +582,7 @@ export class PluginManager extends TypertRemoteService {
     const runtimeVersion = getDshRuntimeVersion()
     for (const name of names) {
       const installed = dependencies.includes(name)
-      const optional = OPTIONAL_BUNDLES.includes(name)
+      const optional = OPTIONAL_BUNDLES.some(bundle => bundle === name)
       const enabled = selected.includes(name)
       const shipped = Object.hasOwn(installation.dependencies ?? {}, name)
       const offered = catalog.get(name)
@@ -1237,7 +1247,7 @@ export class PluginManager extends TypertRemoteService {
           await this.selectBundle(name, false)
           Object.assign(result, await this.reload())
         }
-        if ([...this.ctx.loader.entries()].some(entry => entry.fiber?.uid != null
+        if ([...this.ctx.loader.entries()].some(entry => entry.fiber?.isDisposed === false
           && contributions.some(row => row.id === entry.options.id && row.name === entry.options.name))) {
           throw new ManagementFailure('bundle-in-use')
         }
@@ -1380,7 +1390,7 @@ export class PluginManager extends TypertRemoteService {
       // Unreadable bundles contribute no new rows; listBundles reports their diagnostics.
       return false
     }
-    const protectedBundle = rows.some(row => PROTECTED_PLUGINS.has(row.name) || `include:${row.id}` === this.ownerEntryId)
+    const protectedBundle = rows.some(row => isProtectedPlugin(row.name) || `include:${row.id}` === this.ownerEntryId)
     if (protectedBundle) this.managementBundles.add(name)
     return protectedBundle
   }

@@ -38,7 +38,7 @@ import { isolateGitCommandLineConfig } from './git-environment.ts'
 async function memoryFixtureContext(): Promise<Context> {
   const fixtureCtx = new Context()
   onTestFinished(() => fixtureCtx.fiber.dispose())
-  await fixtureCtx.plugin(MemorySessionDataService)
+  await fixtureCtx.use(MemorySessionDataService)
   return fixtureCtx
 }
 
@@ -100,8 +100,8 @@ async function fixture(reload: 'live' | 'startup' = 'live', overlay = false, pre
   onTestFinished(() => { registry.mockRestore(); connection.mockRestore(); gitConnection.mockRestore() })
   let stopHmr = async () => {}
   if (reload === 'live') {
-    await ctx.plugin(Timer)
-    const owner = await ctx.plugin(Hmr, { root: [], ignored: [], debounce: 0 })
+    await ctx.use(Timer)
+    const owner = await ctx.use(Hmr, { root: [], ignored: [], debounce: 0 })
     stopHmr = () => owner.dispose()
     await ctx.hmr.runExclusive(async () => {})
   }
@@ -398,6 +398,17 @@ it.each(['missing files', 'missing declaration'])('keeps a running management bu
   })
 })
 
+it.each(['@deepseek-ai/cordis-plugin-timer', '@cordisjs/timer'])('protects a bundle whose row names %s', async (name) => {
+  const { manager } = await fixture('live', false, undefined, {}, undefined, (dir) => {
+    writeFileSync(join(dir, 'node_modules', 'extra', 'cordis.patch.yml'), JSON.stringify([{ insert: [
+      { id: 'managed', name: './plugin.mjs' }, { id: 'timer', name, disabled: true },
+    ] }]))
+  })
+  expect(await manager.setBundleEnabled('extra', false)).toMatchObject({
+    changed: false, application: 'failed', error: { code: 'management-required' },
+  })
+})
+
 it.each(['live', 'startup'] as const)('removes a bundle skipped at startup in a %s profile', async (mode) => {
   const { manager, dir } = await fixture(mode, false, undefined, {}, undefined, (dir) => {
     rmSync(join(dir, 'node_modules', 'extra'), { recursive: true })
@@ -579,7 +590,7 @@ it.each(['native', 'runtime'] as const)('reads a disabled bundle and its indepen
     expectUnlinked()
     expect(readChildren()).toEqual([undefined, undefined])
   }
-  await ctx.plugin(PluginPackages, mode === 'runtime' ? { resolution } : {})
+  await ctx.use(PluginPackages, mode === 'runtime' ? { resolution } : {})
   const result = (await manager.listBundles()).find(row => row.name === 'localized')
   expect(result).toMatchObject({ enabled: false, meta: { title: { en: 'Local bundle', zh: '本地组合包' } }, rows: [
     { rowId: 'first', moduleName: 'local-child/first', meta: { title: { en: 'First plugin' } } },
@@ -607,7 +618,7 @@ it('keeps listed display metadata until a change or a new runtime resolution, an
     profilesDir: join(profile.home, 'profiles'), profileDir: dir,
     localPackageNames: Object.keys(readProfileManifest('test', dir).dependencies ?? {}), linkedRoots: [], entries: [],
   }
-  await ctx.plugin(PluginPackages, { resolution })
+  await ctx.use(PluginPackages, { resolution })
   write('{"meta":{"title":"First"}}')
   expect(await listed()).toEqual({ title: { en: 'First' } })
   write('{"meta":{"title":"Second"}}')
@@ -2655,6 +2666,7 @@ it('reports profile read, lock, and disposal failures with error codes', async (
   const unreadable = Promise.resolve().then(() => manager.listBundles())
   await expect(unreadable).rejects.toMatchObject({ name: 'PluginManagerError', code: 'PLUGIN_MANAGER_PROFILE_READ_FAILED' })
   await expect(unreadable).rejects.toHaveProperty('cause', expect.any(SyntaxError))
+  await expect(manager.listBundles({ names: ['extra'] })).rejects.toMatchObject({ name: 'PluginManagerError', code: 'PLUGIN_MANAGER_PROFILE_READ_FAILED' })
   writeFileSync(manifest, saved)
 
   writeFileSync(`${manifest}.lock`, `${process.pid}\n`)
@@ -2669,6 +2681,34 @@ it('reports profile read, lock, and disposal failures with error codes', async (
     name: 'PluginManagerError', code: 'PLUGIN_MANAGER_UNAVAILABLE',
   })
   expect(readFileSync(manifest, 'utf8')).toBe(saved)
+})
+
+it('lists only the named bundles without reading other bundles', async () => {
+  const { manager } = await fixture('startup')
+  const all = await manager.listBundles()
+  const manifests = vi.spyOn(operations, 'bundleManifest')
+  onTestFinished(() => { manifests.mockRestore() })
+  expect(await manager.listBundles({ names: ['extra', 'not-listed'] })).toEqual(all.filter(bundle => bundle.name === 'extra'))
+  expect(new Set(manifests.mock.calls.map(([name]) => name))).toEqual(new Set(['extra']))
+  expect(await manager.listBundles({ names: [] })).toEqual([])
+})
+
+it('lists each named bundle exactly as the full listing records it', async () => {
+  const { manager, dir } = await fixture()
+  installedFromGit(dir)
+  // A selected dependency without a bundle patch is listed as a not-bundle problem.
+  mkdirSync(join(dir, 'node_modules', 'plain'), { recursive: true })
+  writeFileSync(join(dir, 'node_modules', 'plain', 'package.json'), JSON.stringify({ name: 'plain', version: '1.0.0' }))
+  const manifest = readProfileManifest('test', dir)
+  manifest.dependencies = { ...manifest.dependencies, plain: '1.0.0' }
+  manifest.dsh = { ...manifest.dsh, profile: { ...manifest.dsh?.profile, bundles: [...manifest.dsh?.profile?.bundles ?? [], 'plain'] } }
+  writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest))
+  const all = await manager.listBundles()
+  expect(all.find(bundle => bundle.name === 'core')).toMatchObject({ readOnlyReason: 'management-required' })
+  expect(all.find(bundle => bundle.name === 'extra')).toMatchObject({ source: GIT_A, update: 'git' })
+  expect(all.find(bundle => bundle.name === 'plain')).toMatchObject({ enabled: true, error: { code: 'not-bundle' } })
+  expect(all.find(bundle => bundle.availability === 'missing' && bundle.installTarget !== undefined)).toBeDefined()
+  for (const bundle of all) expect(await manager.listBundles({ names: [bundle.name] })).toEqual([bundle])
 })
 
 it('describes each cited bundle from its full-listing record', async () => {

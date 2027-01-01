@@ -34,7 +34,8 @@ it('opens settings without a Desktop launcher only for the trusted knowledge fra
     await load('knowledge-base/client.js')
     apply({
       effect(setup: () => (() => void) | undefined) { const stop = setup(); if (stop) disposers.push(stop) },
-      on() { return () => {} }, emit: navigate,
+      on() { return () => {} },
+      get(name: string) { return name === 'settingsNavigation' ? { open: navigate } : undefined },
       locale: { register() { return () => {} }, bind() { return (key: string) => key } },
       commandUi: { decorate() { return () => {} }, dismiss() {} }, sessions: { binding() {} },
       remote: { $on(_event: string, listener: () => void) { modelsChanged = listener; return () => { modelsChanged = undefined } } },
@@ -60,7 +61,7 @@ it('opens settings without a Desktop launcher only for the trusted knowledge fra
     act(() => { request(location.origin, window); request('https://other.test', frameWindow) })
     expect(navigate).not.toHaveBeenCalled()
     act(() => { request(location.origin, frameWindow) })
-    expect(navigate).toHaveBeenCalledExactlyOnceWith('settings/open', 'models')
+    expect(navigate).toHaveBeenCalledExactlyOnceWith({ section: 'models' })
     const post = vi.spyOn(frameWindow, 'postMessage')
     act(() => { modelsChanged?.() })
     expect(post).toHaveBeenCalledWith({ type: 'weknora:models-updated' }, location.origin)

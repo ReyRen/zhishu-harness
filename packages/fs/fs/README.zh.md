@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-使用 `dsh-fs` 可在本地、受限和 SSH 执行环境中一致地访问文件。消费方可解析稳定身份、读取文本或有界字节、列出目录、监听目标、写入文件、应用字面量编辑或补丁 hunk、删除文件，以及移动文本文件并按需打补丁。可选版本防护拒绝陈旧变更。移动分别报告目标发布和源删除。为所选环境挂载提供方；面向模型的工具由 `dsh-tool-fs` 单独提供。
+使用 `dsh-fs` 可在本地、受限和 SSH 执行宿主中一致地访问文件。消费方可解析稳定身份、读取文本或有界字节、列出目录、监听目标、写入文件、应用字面量编辑或补丁 hunk、删除文件，以及移动文本文件并按需打补丁。可选版本防护拒绝陈旧变更。移动分别报告目标发布和源删除。为所选执行宿主挂载提供方；面向模型的工具由 `dsh-tool-fs` 单独提供。
 
 ## 目录
 
@@ -34,6 +34,10 @@ kind: "package-reference"
 ### 服务能做什么
 
 通过 `ctx.fs` 可解析路径、读取文本或有界字节、列出直接子项并执行受防护变更。`writeText` 存储 UTF-8 文本并保留 LF 归一化的 diff 基础；`writeBytes` 按原样存储字节，不做解码、不做换行归一化、也不带 diff 基础，调用方因此能把已持有的内容写入执行环境中的文件。`patchText` 在版本检查的同一把锁内应用解析后的 hunk。`deleteFile` 删除普通文件。`moveFile` 锁定两端，按需修改源文本，发布目标后再删除源。防护是可选的：省略时无条件修改当前状态。失败携带运行时列表 `FS_ERROR_CODES` 中的稳定 `FsError` 错误码，传输校验器复用该列表。基于宿主文件系统的提供方（目前是 `dsh-fs-local` 与 `dsh-fs-sandbox` 的包含性检查）用 `fsErrorFromErrno` 分类 errno 失败：`ENOENT` 与 `ENOTDIR` 变为 `FS_NOT_FOUND`，`EACCES` 与 `EPERM` 变为 `FS_PERMISSION_DENIED`，需要文件却遇到目录的 `EISDIR` 变为 `FS_NOT_REGULAR_FILE`，其他 errno 变为 `FS_IO_ERROR`，原错误作为 `cause`。
+
+调用 `writeText` 和 `writeBytes` 时，第三个参数传入 `FsWriteOptions`。将 `options.createMode` 设为 `0o000` 到 `0o777` 之间的整数（含两端，类型为 `FsCreateMode`）。可用 `isFsCreateMode(value)` 校验外部输入。写入守卫通过 `options.expected` 传入。
+
+例如，工作区内的共享文件可使用 `{ createMode: 0o644 }`，私有文件可使用 `{ createMode: 0o600 }`。在 POSIX 系统上，写入端的 umask 可以进一步限制所请求的权限。在 Windows 上，新文件继承目录权限。替换文件时保留目标文件的读、写和执行权限位，移动文件时保留源文件的这些权限位。
 
 `watch(target, changed, signal)` 报告单个文件或目录直接子项的失效通知。观察就绪后，它返回调用方必须等待完成的异步关闭函数。signal 取消初始化；不支持监听的提供方直接拒绝，不使用轮询。
 
@@ -62,6 +66,8 @@ kind: "package-reference"
 |---|---|
 | [`src/index.ts`](src/index.ts) | 服务定义：抽象 `FileSystem` 类、`ctx.fs` 声明与 `fs/*` 事件词汇 |
 | [`src/types.ts`](src/types.ts) | 词汇：`FsTarget`/`FsTargetKey`、`FsVersion`、`FsObservation`、`FsWriteIntent`、`FsError` 及其错误码 |
+| [`src/create-mode.ts`](src/create-mode.ts) | `FsCreateMode` 枚举的 512 种权限组合 |
+| [`src/write-options.ts`](src/write-options.ts) | `FsWriteOptions` 和校验函数 `isFsCreateMode` |
 | [`src/errno.ts`](src/errno.ts) | `fsErrorFromErrno`：把 errno 分类为 `FsError` 错误码 |
 
 ### 调用流程
@@ -70,14 +76,7 @@ kind: "package-reference"
 
 ### `fs/*` 策略事件
 
-本包声明四个由消费方与观察策略共享的事件。意图 waterfall 由一个决策方负责；观察记录同步执行并携带不透明参与者。调用方在变更前分派对应意图，之后记录已完成的效果。
-
-| 事件 | 用途 |
-|---|---|
-| `fs/write-intent` | 写入与移动目标的防护。 |
-| `fs/edit-intent` | 字面量编辑、补丁与移动源的防护。 |
-| `fs/delete-intent` | 删除源的防护。 |
-| `fs/observed` | 补丁/写入：存在及版本；删除：缺失；移动：目标存在，仅在源已删除时记录源缺失。 |
+本包声明四个由消费方与观察策略共享的事件：意图 waterfall 由一个决策方负责，观察记录同步执行并携带不透明参与者。调用方在变更前分派对应意图，之后记录已完成的效果。事件列表与签名见[文件系统子系统](../../../docs/subsystems/filesystem.zh.md#fs-events)。
 
 ### 不变式
 
@@ -99,7 +98,7 @@ kind: "package-reference"
 - [fs-sandbox](../fs-sandbox/README.zh.md)——实现该约定的沙箱强制后端。
 - [tool-fs](../tool-fs/README.zh.md)——消费 `ctx.fs` 的面向模型工具。
 - [fs-observation-policy](../fs-observation-policy/README.zh.md)——通过 `fs/*` 事件防护变更的策略插件。
-- [能力 seam 笔记](../../../.agents/notes/implemented/architecture/2026-06-13-capability-seams.zh.md)——文件系统栈为何拆分为约定、提供方、策略与工具。
+- [能力 seam](../../../docs/glossary.zh.md#capability-seam)——文件系统栈为何拆分为约定、提供方、策略与工具。
 
 -----
 

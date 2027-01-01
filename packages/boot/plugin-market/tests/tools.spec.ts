@@ -33,14 +33,14 @@ async function fixture(indexes: readonly string[] = [URL_A]) {
     listBundles() { return Promise.resolve([]) }
     listVersionExemptions() { return { exemptions: {}, warnings: [] } }
   }
-  await ctx.plugin(Manager)
-  await ctx.plugin(PluginMarket, { indexes: [...indexes], detailCacheDir: UNUSED_CACHE })
-  await ctx.plugin(PersistedSessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
-  const fiber = await ctx.plugin(tool)
+  await ctx.use(Manager)
+  await ctx.use(PluginMarket, { indexes: [...indexes], detailCacheDir: UNUSED_CACHE })
+  await ctx.use(PersistedSessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SystemPrompt)
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
+  const fiber = await ctx.use(tool)
   const call = async (args: unknown, signal = new AbortController().signal) => {
     const result = await executeToolFixture(ctx, { name: 'plugin_market', arguments: args, callId: brandString<ToolCallId>('market-call'), signal })
     return { ...result, json: typeof result.value === 'string' ? JSON.parse(result.value) as Record<string, unknown> : undefined }
@@ -197,7 +197,7 @@ it('presents a read and disposes its registration', async () => {
   const { ctx, fiber } = await fixture()
   const definition = ctx.tools.get('plugin_market')!
   expect(definition.presentCall?.({ action: 'list_indexes' })).toMatchObject({ card: 'generic', kind: 'read' })
-  expect(definition.environment).toBe('independent')
+  expect(definition.host).toBe('independent')
   await fiber.dispose()
   expect(ctx.tools.get('plugin_market')).toBeUndefined()
 })
@@ -224,15 +224,15 @@ it('registers the tool only while the pluginMarket service is mounted', async ()
     listBundles() { return Promise.resolve([]) }
     listVersionExemptions() { return { exemptions: {}, warnings: [] } }
   }
-  await ctx.plugin(Manager)
-  await ctx.plugin(PersistedSessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
-  await ctx.plugin(tool)
+  await ctx.use(Manager)
+  await ctx.use(PersistedSessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SystemPrompt)
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
+  await ctx.use(tool)
   expect(ctx.tools.get('plugin_market')).toBeUndefined()
-  const market = await ctx.plugin(PluginMarket, { indexes: [], detailCacheDir: UNUSED_CACHE })
+  const market = await ctx.use(PluginMarket, { indexes: [], detailCacheDir: UNUSED_CACHE })
   await vi.waitFor(() => { expect(ctx.tools.get('plugin_market')).toBeDefined() })
   await market.dispose()
   await vi.waitFor(() => { expect(ctx.tools.get('plugin_market')).toBeUndefined() })

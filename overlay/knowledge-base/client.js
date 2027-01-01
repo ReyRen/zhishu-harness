@@ -708,7 +708,7 @@ window.__ModuleLoader__.load({
         locale: LOCALE_NAMESPACE,
         inject: () => ({
           onModelsChanged: listener => ctx.remote.$on('llm/models-updated', listener),
-          openModelSettings: () => ctx.emit('settings/open', 'models'),
+          openModelSettings: () => ctx.get('settingsNavigation')?.open({ section: 'models' }),
           startAssistant: () => {
             host.run(Promise.resolve().then(() => host.releaseToMainSession())
               .then(() => ctx.uiWorkspace.startSession()))

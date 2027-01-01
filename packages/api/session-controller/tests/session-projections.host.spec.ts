@@ -61,7 +61,7 @@ function page(
   remote: TestSessionRemote,
   request: { sessionId: SessionId; throughSeq: number; beforeSeq?: number; maxMessages?: number },
 ) {
-  return remote.page({
+  return remote.events({
     address: { kind: 'session', sessionId: request.sessionId },
     throughSeq: request.throughSeq,
     ...(request.beforeSeq === undefined ? {} : { beforeSeq: request.beforeSeq }),
@@ -129,9 +129,9 @@ async function harness(withRegistry: boolean): Promise<{
   const ctx = new Context()
   ownedContexts.add(ctx)
   if (!withRegistry) {
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(MemorySessionDataService)
-    await ctx.plugin(AgentRegistry)
+    await ctx.use(SessionStore)
+    await ctx.use(MemorySessionDataService)
+    await ctx.use(AgentRegistry)
     const session = await createLiveSession(ctx, { id: brandString<SessionId>('projections-store-only-harness'), meta: { cwd: '/workspace' } })
     return {
       ctx,
@@ -168,10 +168,10 @@ const remote = async (ctx: Context) => await createSessionTestRemote(ctx, { defa
 describe('session.history projections block', () => {
   it('keeps the v0 numeric seed cut on the wire while logical headers expose only lineage', async () => {
     const ctx = new Context()
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(PersistedSessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(AgentRegistry)
+    await ctx.use(SessionStore)
+    await ctx.use(PersistedSessionDataService)
+    await ctx.use(SessionProjectionRegistry)
+    await ctx.use(AgentRegistry)
     const parent = await createLiveSession(ctx, { id: brandString<SessionId>('wire-seed-parent'), meta: { cwd: '/workspace' } })
     parent.append('turn/start', { turn: 1 })
     parent.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
@@ -214,7 +214,7 @@ describe('session.history projections block', () => {
       header: { config: { provider: 'p', model: 'used' } }, reason: 'initial',
     })
 
-    expect(ctx.sessionProjections.snapshot(session).values.modelSelection).toEqual({
+    expect(ctx.sessionProjections.getProjections(session).values.modelSelection).toEqual({
       lastUsed: { provider: 'p', model: 'used' },
       next: selected,
     })
@@ -222,7 +222,7 @@ describe('session.history projections block', () => {
     session.append('request/header', {
       header: { config: selected }, reason: 'initial',
     })
-    expect(ctx.sessionProjections.snapshot(session).values.modelSelection).toEqual({
+    expect(ctx.sessionProjections.getProjections(session).values.modelSelection).toEqual({
       lastUsed: selected,
       next: selected,
     })
@@ -349,7 +349,7 @@ describe('session.history projections block', () => {
       maxImageDimension: 2000,
       mediaTypes: ['image/png'] as const,
     }
-    await ctx.plugin(class extends AttachmentStore {
+    await ctx.use(class extends AttachmentStore {
       readonly imageLimits = limits
       validateImage(): Promise<void> { return Promise.resolve() }
       saveImage(): Promise<never> { return Promise.reject(new Error('unused')) }
@@ -468,17 +468,17 @@ describe('session.history projections block', () => {
 
   it('removes the gateway-owned Session-list unit when the gateway fiber unloads', async () => {
     const { ctx, session } = await harness(true)
-    expect('sessionListMetadata' in ctx.sessionProjections.snapshot(session).values).toBe(false)
-    const fiber = ctx.plugin(Object.assign(async (gatewayCtx: Context) => {
+    expect('sessionListMetadata' in ctx.sessionProjections.getProjections(session).values).toBe(false)
+    const fiber = ctx.use(Object.assign(async (gatewayCtx: Context) => {
       await createSessionTestRemote(gatewayCtx, { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' })
     }, { inject: ['sessions', 'agents', 'sessionProjections'] }))
     await fiber.await()
     await vi.waitFor(() => {
-      expect(ctx.sessionProjections.snapshot(session).values.sessionListMetadata)
+      expect(ctx.sessionProjections.getProjections(session).values.sessionListMetadata)
         .toEqual({ blank: true, lastPromptAt: null })
     })
     await fiber.dispose()
-    expect('sessionListMetadata' in ctx.sessionProjections.snapshot(session).values).toBe(false)
+    expect('sessionListMetadata' in ctx.sessionProjections.getProjections(session).values).toBe(false)
   })
 })
 
@@ -563,22 +563,21 @@ describe('session.list projections column', () => {
       open: load,
     }) as never)
     let seenKeys: unknown
-    ctx.provide('sessionProjectionCache', {
-      // The carrier hands the listed header through as the identity witness.
-      cachedSnapshot: (meta: { id: unknown; createdAt: number }, keys: unknown) => {
-        seenKeys = keys
-        return meta.id === coldId && meta.createdAt === 5
-          ? {
-            asOfSeq: SessionSeq(7),
-            values: {
-              'test/last-user': { text: 'cached' },
-              sessionListMetadata: { blank: false, lastPromptAt: 6 },
-              title: 'Cached title',
-            },
-          }
-          : undefined
-      },
-    } as never)
+    // The carrier hands the listed header through as the identity witness.
+    vi.spyOn(ctx.sessionProjections, 'getProjectionsFromCache').mockImplementation((meta, keys) => {
+      seenKeys = keys
+      return meta.id === coldId && meta.createdAt === 5
+        ? {
+          asOfSeq: SessionSeq(7),
+          values: {
+            'test/last-user': { text: 'cached' },
+            sessionListMetadata: { blank: false, lastPromptAt: 6 },
+            title: 'Cached title',
+          },
+          meta: {},
+        }
+        : undefined
+    })
     const response = await (await remote(ctx)).list(request({}))
     if (!response.ok) throw new Error('unreachable')
     const row = response.value.items.find(item => item.sessionId === coldId)
@@ -600,22 +599,22 @@ describe('session.list projections column', () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-api-projcache-'))
     const ctx = new Context()
     try {
-      await ctx.plugin(Storage)
-      await ctx.plugin(StorageJson, { root })
-      await ctx.plugin(StorageDomain, { backend: 'json' })
-      await ctx.plugin(SessionStore)
-      await ctx.plugin(PersistedSessionDataService)
-      await ctx.plugin(SessionProjectionRegistry)
-      await ctx.plugin(AgentRegistry)
+      await ctx.use(Storage)
+      await ctx.use(StorageJson, { root })
+      await ctx.use(StorageDomain, { backend: 'json' })
+      await ctx.use(SessionStore)
+      await ctx.use(PersistedSessionDataService)
+      await ctx.use(SessionProjectionRegistry)
+      await ctx.use(AgentRegistry)
       await ctx.sessionProjections.register(privatePromptUnit())
-      await ctx.plugin(SessionProjectionCache, { writeEveryEvents: 100, writeIntervalMs: 60_000 })
+      await ctx.use(SessionProjectionCache, { writeEveryEvents: 100, writeIntervalMs: 60_000 })
       const gateway = await remote(ctx)
       await new Promise(resolve => setTimeout(resolve, 0))
 
       const id = brandString<SessionId>('session-cold-host-state')
       const secret = 'private prompt text from the cache'
       let session: Session | undefined
-      const owner = await ctx.plugin(Object.assign(async (sessionCtx: Context) => {
+      const owner = await ctx.use(Object.assign(async (sessionCtx: Context) => {
         session = await createLiveSession(sessionCtx, { id, meta: { createdAt: 5, cwd: '/workspace' } })
       }, { inject: ['sessions'] }))
       if (session === undefined) throw new Error('session was not created')
@@ -656,15 +655,15 @@ describe('session.list projections column', () => {
     /** One Host process over `root`: storage stack, registry with the title unit, and the cache. */
     const boot = async (): Promise<Context> => {
       const ctx = new Context()
-      await ctx.plugin(Storage)
-      await ctx.plugin(StorageJson, { root })
-      await ctx.plugin(StorageDomain, { backend: 'json' })
-      await ctx.plugin(SessionStore)
-      await ctx.plugin(PersistedSessionDataService)
-      await ctx.plugin(SessionProjectionRegistry)
-      await ctx.plugin(AgentRegistry)
+      await ctx.use(Storage)
+      await ctx.use(StorageJson, { root })
+      await ctx.use(StorageDomain, { backend: 'json' })
+      await ctx.use(SessionStore)
+      await ctx.use(PersistedSessionDataService)
+      await ctx.use(SessionProjectionRegistry)
+      await ctx.use(AgentRegistry)
       await ctx.sessionProjections.register(titleProjectionDefinition)
-      await ctx.plugin(SessionProjectionCache, { writeEveryEvents: 100, writeIntervalMs: 60_000 })
+      await ctx.use(SessionProjectionCache, { writeEveryEvents: 100, writeIntervalMs: 60_000 })
       return ctx
     }
 
@@ -678,7 +677,7 @@ describe('session.list projections column', () => {
       await remote(first)
       await new Promise(resolve => setTimeout(resolve, 0))
       let child: Session | undefined
-      const owner = await first.plugin(Object.assign(async (sessionCtx: Context) => {
+      const owner = await first.use(Object.assign(async (sessionCtx: Context) => {
         const parent = await createLiveSession(sessionCtx, {
           id: brandString<SessionId>('session-cold-fork-parent'),
           meta: { createdAt: 5, cwd: '/workspace' },
@@ -771,6 +770,57 @@ describe('session.list projections column', () => {
     expect(row).toBeDefined()
     expect(row !== undefined && 'projections' in row).toBe(false)
   })
+
+  it('a stopped host-only unit leaves the control baseline, history read, and listing intact', async () => {
+    const { ctx, session } = await harness(true)
+    vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    await ctx.sessionProjections.register({
+      ...internalCountUnit(),
+      apply: (_state, event) => { if (event.type === 'user/message') throw new Error('host-only unit stopped'); return 0 },
+    })
+    const proxy = await remote(ctx)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    seedMessages(session, 1)
+    const abort = new AbortController()
+    const iterator = proxy.control(abort.signal)[Symbol.asyncIterator]()
+    const baseline = await iterator.next()
+    if (baseline.done || baseline.value.type !== 'baseline') throw new Error('control stream ended before its baseline')
+    expect(baseline.value.value.projections[session.id]?.values['test/last-user']).toBeUndefined()
+    abort.abort()
+    await iterator.return?.()
+    expect(await proxy.projections({ sessionId: session.id })).toMatchObject({ ok: true, value: { kind: 'sequenced' } })
+    const listing = await proxy.list(request({}))
+    if (!listing.ok) throw new Error('listing failed')
+    expect(listing.value.items.find(item => item.sessionId === session.id)?.projections).toBeDefined()
+  })
+
+  it('a unit stopped by a failed transition fails every live read as its own fold did', async () => {
+    const { ctx, session } = await harness(true)
+    vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    const failure = new Error('unit stopped')
+    await ctx.sessionProjections.register({
+      ...lastUserUnit(),
+      apply: (state, event) => { if (event.type === 'user/message') throw failure; return state },
+    })
+    const proxy = await remote(ctx)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    seedMessages(session, 1)
+    // Listing: the row loses its projection column, the listing survives.
+    const listing = await proxy.list(request({}))
+    if (!listing.ok) throw new Error('listing failed')
+    const row = listing.value.items.find(item => item.sessionId === session.id)
+    expect(row).toBeDefined()
+    expect(row !== undefined && 'projections' in row).toBe(false)
+    // History read: the stopped unit's value fails the read.
+    expect(await proxy.projections({ sessionId: session.id })).toMatchObject({
+      ok: false, error: { code: 'gateway/internal', cause: failure },
+    })
+    // Control baseline: the stream fails before its baseline.
+    const abort = new AbortController()
+    const iterator = proxy.control(abort.signal)[Symbol.asyncIterator]()
+    await expect(iterator.next()).rejects.toThrow('unit stopped')
+    abort.abort()
+  })
 })
 
 describe('Session control projection frames', () => {
@@ -813,10 +863,15 @@ describe('Session control projection frames', () => {
     const pushes = frames.filter((f): f is Extract<SessionControlFrame, { type: 'projection' }> => f.type === 'projection')
     expect(pushes).toEqual([
       {
+        // The first drive publishes every unit it sees for the first time, the constant imageLimits included.
         type: 'projection', sessionId: session.id, seq: 0, changes: [
+          { key: 'modelSelection', val: { lastUsed: null, next: null } },
+          { key: 'inbox', val: { 'next-turn': [], 'next-step': [] } },
+          { key: 'admitting', val: { admitting: [], settled: [] } },
           { key: 'test/last-user', val: { text: 'm0' } },
           { key: 'sessionListMetadata', val: { blank: true, lastPromptAt: 100 } },
           { key: 'conversationContinuation', val: null },
+          { key: 'imageLimits', val: ctx.attachments.imageLimits },
         ],
       },
       {
@@ -855,9 +910,13 @@ describe('Session control projection frames', () => {
       done: false,
       value: {
         type: 'projection', seq: 0, changes: [
+          { key: 'modelSelection', val: { lastUsed: null, next: null } },
+          { key: 'inbox', val: { 'next-turn': [], 'next-step': [] } },
+          { key: 'admitting', val: { admitting: [], settled: [] } },
           { key: 'test/last-user', val: { text: 'm0' } },
           { key: 'sessionListMetadata', val: { blank: true, lastPromptAt: 100 } },
           { key: 'conversationContinuation', val: null },
+          { key: 'imageLimits', val: ctx.attachments.imageLimits },
         ],
       },
     })

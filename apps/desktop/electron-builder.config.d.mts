@@ -16,7 +16,8 @@ export interface DesktopElectronBuilderConfig {
   ]
   readonly extraMetadata: {
     readonly dshDesktopAppId: string
-    readonly dshDesktopUpdateChannel: 'nightly' | 'latest'
+    readonly dshModelOrigin: string
+    readonly dshDesktopUpdateChannel: 'nightly' | 'stable' | 'develop'
     readonly dshDesktopVerifyUpdateSignature?: boolean
   }
   readonly asarUnpack: readonly string[]
@@ -26,6 +27,8 @@ export interface DesktopElectronBuilderConfig {
     { readonly from: string, readonly to: 'overlay' },
     { readonly from: string, readonly to: 'model-site' },
     { readonly from: string, readonly to: 'model-gateway.json' },
+    { readonly from: string, readonly to: 'market-registry', readonly filter: readonly ['**/*'] },
+    { readonly from: string, readonly to: 'market-registry/node_modules', readonly filter: readonly ['**/*'] },
     ...{ readonly from: string, readonly to: 'tray.ico' }[],
   ]
   readonly mac: {

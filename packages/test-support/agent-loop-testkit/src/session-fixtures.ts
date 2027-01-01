@@ -5,7 +5,7 @@
  * @module @deepseek-ai/dsh-agent-loop-testkit/session-fixtures
  */
 
-import { Context, FiberState } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import { buildSessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type {
   Session as SessionInterface,
@@ -104,6 +104,38 @@ export async function createUnpublishedSession(ctx: Context, options: Unpublishe
   })
 }
 
+/**
+ * Create an unentered Session over data of whichever `sessionData` service the
+ * calling test mounts, as the agent loop creates data. The persisted service
+ * keeps the data in memory when no persistence backend is mounted; with one,
+ * creation stores the header and seed, later appends buffer until `flush`,
+ * and an effect of the calling fiber closes the write handle at unload. The
+ * Session is constructed with `Session.fromData(data, { mode: 'create',
+ * projections })`, never enters a Store, and publishes no `session/*` event.
+ * Use it for fixture logs and replays in a test whose provider is not the
+ * Memory one; {@link createUnpublishedSession} is the Memory-only form.
+ * @param ctx - calling test Context with `ctx.sessionData` mounted; its fiber releases the data.
+ * @param options - identity, storage metadata, seed, inherited cut, and projections.
+ * @returns the unentered Session over the provider's data.
+ * @throws when `ctx.sessionData` is not mounted, an explicit `header` carries another id, or the
+ *   provider, the header, the seed, or surface replay rejects the log.
+ */
+export async function createDetachedSession(ctx: Context, options: UnpublishedSessionOptions): Promise<Session> {
+  if (options.header !== undefined && options.header.id !== options.id) {
+    throw new Error(`session header id "${options.header.id}" does not match session id "${options.id}"`)
+  }
+  const provider = ctx.get('sessionData')
+  if (provider === undefined) {
+    throw new Error('createDetachedSession requires ctx.sessionData mounted in the calling test setup')
+  }
+  const data = await provider.create(options.header ?? buildSessionHeader(options.id, options.meta), creationOptions(options))
+  ctx.effect(() => () => data.close(), 'testkit.createDetachedSession()')
+  return Session.fromData(data, {
+    mode: 'create',
+    ...options.projections === undefined ? {} : { projections: options.projections },
+  })
+}
+
 /** Inputs for {@link createLiveSession}; each field has the meaning of the like-named `ctx.sessions.create` option. */
 export interface LiveSessionOptions {
   /** Explicit, strongly named Session identity, unique within the target Store; the fixture never generates one. */
@@ -119,16 +151,9 @@ export interface LiveSessionOptions {
   readonly inheritedEventCount?: SessionLogOffset
 }
 
-/** Fiber states that can no longer own a newly published Session. */
-const INACTIVE_STATES: ReadonlySet<FiberState> = new Set([
-  FiberState.UNLOADING,
-  FiberState.DISPOSED,
-  FiberState.FAILED,
-])
-
 /** Refuse publication once the calling fiber has started or completed unload. */
-function assertCallerActive(ctx: Context): void {
-  if (ctx.fiber.uid === null || INACTIVE_STATES.has(ctx.fiber.state)) {
+function assertCallerLive(ctx: Context): void {
+  if (!ctx.fiber.isLive) {
     throw new Error('createLiveSession cannot publish: the calling fiber unloaded before publication')
   }
 }
@@ -204,10 +229,10 @@ export async function createLiveSession(ctx: Context, options: LiveSessionOption
     try {
       const owned = await provider.create(buildSessionHeader(id, options.meta), creationOptions(options))
       data = owned
-      assertCallerActive(ctx)
+      assertCallerLive(ctx)
       const session = prepareStoredSession(ctx, owned, { mode: 'create' })
       await owned.flush()
-      assertCallerActive(ctx)
+      assertCallerLive(ctx)
       detach = store.enter(session)
       try {
         store.announce(session)

@@ -69,14 +69,13 @@ describe.skipIf(!requiredArtifacts)('Goal Remote built LIB chain', () => {
       const { default: SessionProjectionRegistry } = await import(urls.sessionProjections)
       const { TYPERT } = await import(urls.goalTypert)
       const { default: TypertRegistry } = await import(urls.registryHost)
-      const { createUnpublishedSession, MemorySessionDataService } = await import(urls.agentLoopTestkit)
+      const { createUnpublishedSession, MemorySessionDataService, registerTestAgent } = await import(urls.agentLoopTestkit)
       const { brandString } = await import(urls.brand)
 
       const routes = []
       const credentialRecords = new Map()
       const host = new Context()
-      const fixtures = new Context()
-      await fixtures.plugin(MemorySessionDataService)
+      await host.use(MemorySessionDataService)
       host.provide('webServer', {
         register(route) {
           routes.push(route)
@@ -94,17 +93,17 @@ describe.skipIf(!requiredArtifacts)('Goal Remote built LIB chain', () => {
           return next ?? current
         },
       })
-      await host.plugin({ inject: connectionHost.inject, apply: connectionHost.apply }).await()
-      await host.plugin(TypertRegistry)
-      await host.plugin(SessionProjectionRegistry)
-      await host.plugin(AgentRegistry)
-      await host.plugin(RemoteAccessService)
-      await host.plugin(TypertRemoteService)
-      await host.plugin(GoalService)
+      await host.use({ inject: connectionHost.inject, apply: connectionHost.apply }).await()
+      await host.use(TypertRegistry)
+      await host.use(SessionProjectionRegistry)
+      await host.use(AgentRegistry)
+      await host.use(RemoteAccessService)
+      await host.use(TypertRemoteService)
+      await host.use(GoalService)
       host.typert.register(TYPERT)
 
       const makeAgent = async rawId => {
-        const session = await createUnpublishedSession(fixtures, { id: brandString(rawId) })
+        const session = await createUnpublishedSession(host, { id: brandString(rawId) })
         return {
           id: session.id,
           options: {},
@@ -124,8 +123,8 @@ describe.skipIf(!requiredArtifacts)('Goal Remote built LIB chain', () => {
       }
       const rootAgent = await makeAgent('built-root-agent')
       const scopedAgent = await makeAgent('built-scoped-agent')
-      host.agents.register(rootAgent)
-      host.agents.register(scopedAgent)
+      await registerTestAgent(host, rootAgent)
+      await registerTestAgent(host, scopedAgent)
 
       const apiRoutes = routes.filter(route => route.path === '/api')
       if (apiRoutes.length !== 1) {
@@ -153,7 +152,7 @@ describe.skipIf(!requiredArtifacts)('Goal Remote built LIB chain', () => {
       const previousFetch = globalThis.fetch
       try {
         globalThis.document = { baseURI: origin + '/' }
-        await host.plugin(await import(urls.tokenProvider), { cookieMaxAgeDays: 30 }).await()
+        await host.use(await import(urls.tokenProvider), { cookieMaxAgeDays: 30 }).await()
         const entries = []
         host.emit(host.webServer, 'webserver/entry-url', origin + '/', entries)
         if (entries.length !== 1) throw new Error('Token did not contribute exactly one login URL')
@@ -202,7 +201,7 @@ describe.skipIf(!requiredArtifacts)('Goal Remote built LIB chain', () => {
           const plugin = instantiate(id)
           // The connection Client face reads its recovery timing from its synced Config; an absent value uses the defaults.
           const config = id === '@deepseek-ai/dsh-client-connection' ? { recovery: { get: () => undefined } } : undefined
-          await client.plugin({ inject: plugin.inject, apply: plugin.apply }, config)
+          await client.use({ inject: plugin.inject, apply: plugin.apply }, config)
         }
         client.typert.contexts.registerClient('agent', {
           identity: candidate => 'builtAgentId' in candidate ? candidate.builtAgentId : undefined,
@@ -237,7 +236,6 @@ describe.skipIf(!requiredArtifacts)('Goal Remote built LIB chain', () => {
           else rejectClose(error)
         }))
         await host.fiber.dispose()
-        await fixtures.fiber.dispose()
         console.log(JSON.stringify(result))
       } finally {
         if (previousDocument === undefined) delete globalThis.document

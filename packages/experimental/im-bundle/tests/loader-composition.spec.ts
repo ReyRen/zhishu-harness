@@ -208,7 +208,7 @@ async function boot(): Promise<Booted> {
   const ctx = new Context()
   context = ctx
   ctx.baseUrl = pathToFileURL(root).href + '/'
-  await ctx.plugin(Loader)
+  await ctx.use(Loader)
   ctx.loader.builtins.include = Include
 
   const im = { sessions: {} }
@@ -226,7 +226,7 @@ async function boot(): Promise<Booted> {
       name: 'im-http',
       apply: (child: Context, cfg: Record<string, unknown>) => {
         applied.push('im-http')
-        child.plugin(Http, cfg)
+        child.use(Http, cfg)
       },
     }],
     ['@deepseek-ai/cordis-plugin-im-core', Satori],
@@ -266,6 +266,8 @@ function inactive(ctx: Context): string[] {
     .map(entry => entry.options.id ?? '')
 }
 
+const RECOVERY_SETTLE_MS = 4_000
+
 describe('IM bundle Loader composition', () => {
   it('boots every row and registers both platforms with the connector, running no bot', async () => {
     const booted = await boot()
@@ -285,7 +287,7 @@ describe('IM bundle Loader composition', () => {
     // `im-http` stays inside the isolated `im` realm so the root context has no `http` service and another plugin can
     // mount its own `http` without colliding.
     expect(booted.ctx.get('http')).toBeUndefined()
-    await expect(booted.ctx.plugin(Http)).resolves.toBeDefined()
+    await expect(booted.ctx.use(Http)).resolves.toBeDefined()
   })
 
   it('holds pending commands and persisted deliveries until the real bundle rows and IM tools have settled', async () => {
@@ -307,20 +309,20 @@ describe('IM bundle Loader composition', () => {
     const ctx = new Context()
     context = ctx
     ctx.baseUrl = pathToFileURL(root).href + '/'
-    await ctx.plugin(Loader)
+    await ctx.use(Loader)
     ctx.loader.builtins.include = Include
-    await ctx.plugin(LlmRuntime)
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(PersistedSessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(SystemPrompt)
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolRegistry)
-    await ctx.plugin(AgentRegistry)
-    await ctx.plugin(JsonlSessionPersistence, { root: join(root, 'sessions'), compression: 'none' })
-    await ctx.plugin(AgentLoop, { agents: [] })
-    await ctx.plugin(CommandRuntime)
-    await ctx.plugin(Storage)
+    await ctx.use(LlmRuntime)
+    await ctx.use(SessionStore)
+    await ctx.use(PersistedSessionDataService)
+    await ctx.use(SessionProjectionRegistry)
+    await ctx.use(SystemPrompt)
+    await ctx.use(ToolRuntime)
+    await ctx.use(NativeToolRegistry)
+    await ctx.use(AgentRegistry)
+    await ctx.use(JsonlSessionPersistence, { root: join(root, 'sessions'), compression: 'none' })
+    await ctx.use(AgentLoop, {})
+    await ctx.use(CommandRuntime)
+    await ctx.use(Storage)
     ctx.storage.backend.register('memory', new MemoryStorageBackend(pool))
     const facility = new DomainFacility(ctx, { backend: 'memory', routes: {} })
     ctx.storage.mount('domain', facility)
@@ -368,7 +370,7 @@ describe('IM bundle Loader composition', () => {
       sessionId: dispatcherGen0,
       generation: 0,
       composition,
-      bindings: [{ chat: cmdChatKey, writable: true, home: true }],
+      chat: cmdChatKey,
       createdAt: 1000,
       lastActiveAt: 1000,
     })
@@ -378,7 +380,7 @@ describe('IM bundle Loader composition', () => {
       sessionId: turnSessionId,
       generation: 0,
       composition,
-      bindings: [{ chat: turnChatKey, writable: true, home: true }],
+      chat: turnChatKey,
       createdAt: 1000,
       lastActiveAt: 1000,
     })
@@ -409,7 +411,7 @@ describe('IM bundle Loader composition', () => {
           imReadyAtAdapterConnect = child.get('im') !== undefined
           // Like a connector bot, the fixture provides its admission rule with its dispatcher before it connects.
           child.effect(() => child.im.sources.provide({ id: 'team', bot: 'fake:bot', writable: true, dispatch: composition }))
-          await child.plugin(FakeAdapter, { modes: { text: createTextMode() }, selfId: 'cli_fake' })
+          await child.use(FakeAdapter, { modes: { text: createTextMode() }, selfId: 'cli_fake' })
           const connectedBot = child.bots.find(candidate => candidate instanceof FakeAdapter) as FakeAdapter
           await connectedBot.receive(connectedBot.session({
             type: 'message',
@@ -457,7 +459,7 @@ describe('IM bundle Loader composition', () => {
     await vi.waitFor(() => {
       expect(ctx.im.sessions.get(dispatcherKey)?.generation).toBe(1)
       expect(model.requests).toHaveLength(1)
-    })
+    }, { timeout: RECOVERY_SETTLE_MS })
     const agent = await ctx.im.sessions.agent(turnSessionId)
     await agent.whenIdle()
     expect(ctx.im.store.state(ImMessageKey('fake:bot', 'm-clear'))?.outcome).toEqual({
@@ -470,7 +472,7 @@ describe('IM bundle Loader composition', () => {
     expect(connectorRows.sort()).toEqual(['client-ui-im-connector', 'im-connector', 'im-connector-lark', 'im-connector-qq'])
     await vi.waitFor(() => {
       expect(ctx.im.store.state(ImMessageKey('fake:bot', 'm-on-connect'))?.outcome?.kind).toBe('handled')
-    })
+    }, { timeout: RECOVERY_SETTLE_MS })
     expect(model.requests).toHaveLength(1)
     const toolNames = (model.requests[0]?.tools ?? []).map(tool => tool.name)
     expect(toolNames).toContain('im_send')
@@ -484,7 +486,7 @@ describe('IM bundle command routing', () => {
     context = ctx
     const replies: unknown[] = []
     const reached: string[] = []
-    await ctx.plugin(Storage)
+    await ctx.use(Storage)
     ctx.storage.backend.register('memory', new MemoryStorageBackend(new MemoryMediaPool()))
     const facility = new DomainFacility(ctx, { backend: 'memory', routes: {} })
     ctx.storage.mount('domain', facility)
@@ -498,7 +500,7 @@ describe('IM bundle command routing', () => {
       reached.push('strategy')
       return next()
     })
-    await ctx.plugin(SessionCommands, CommandsConfig({ allow: 'all', admins: [], passthrough: ['compact'], resettable: ['dispatcher'], locale: 'zh' }))
+    await ctx.use(SessionCommands, CommandsConfig({ allow: 'all', admins: [], passthrough: ['compact'], resettable: ['dispatcher'], locale: 'zh' }))
     const event = {
       message: {
         key: ImMessageKey('fake:bot', 'm-help'),

@@ -8,9 +8,9 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { LAUNCHER_FAILURE_EXIT } from '@deepseek-ai/node-addon-system/landlock-run'
@@ -34,7 +34,7 @@ afterEach(() => {
 
 async function setup(config: Config = {}, internals: LocalSandboxProvider['internals'] = {}) {
   const ctx = new Context()
-  await ctx.plugin(LocalSandboxProvider, config)
+  await ctx.use(LocalSandboxProvider, config)
   const sandbox = ctx.sandbox as LocalSandboxProvider
   sandbox.internals = internals
   return { ctx, sandbox }
@@ -331,6 +331,24 @@ describe('the platform chains', () => {
 })
 
 describe('the default landlock probe (launcher CLI contract)', () => {
+  it('probes and runs the packaged launcher beside the executable', async () => {
+    const launcher = fakeLauncher()
+    const execPath = process.execPath
+    try {
+      process.execPath = join(dirname(launcher), 'runtime')
+      const sidecar = `${process.execPath}-landlock-run`
+      renameSync(launcher, sidecar)
+      Reflect.defineProperty(process, 'pkg', { configurable: true, value: {} })
+      const { sandbox } = await setup({}, { platform: 'linux', probeBwrap: () => false })
+      const confined = await sandbox.confine(['true'], RO)
+      expect(confined.argv[0]).toBe(sidecar)
+      expect(confined.enforcement).toBe('full')
+    } finally {
+      Reflect.deleteProperty(process, 'pkg')
+      process.execPath = execPath
+    }
+  })
+
   it('parses a fully-enforced probe report as full enforcement', async () => {
     const { sandbox } = await setup({}, { platform: 'linux', probeBwrap: () => false, landlockLauncher: fakeLauncher() })
     expect((await sandbox.confine(['true'], RO)).enforcement).toBe('full')
@@ -355,7 +373,7 @@ describe('the default landlock probe (launcher CLI contract)', () => {
 describe('probeTimeoutMs config', () => {
   it('rejects 0 at construction: Node treats a 0 spawnSync timeout as UNBOUNDED, the opposite of the field', async () => {
     const ctx = new Context()
-    await expect(ctx.plugin(LocalSandboxProvider, { probeTimeoutMs: 0 }))
+    await expect(ctx.use(LocalSandboxProvider, { probeTimeoutMs: 0 }))
       .rejects.toThrow(/probeTimeoutMs must be a positive finite number/)
   })
 
@@ -525,5 +543,57 @@ describe('the windows-acl probe (runner invocation contract)', () => {
     })
     const confined = await sandbox.confine(['true'], RO)
     expect(confined.argv.slice(0, 2)).toEqual([process.execPath, builtEntry])
+  })
+})
+describe('backend description', () => {
+  it('reports the selected Linux runner after confinement without starting more probes', async () => {
+    const probeBwrap = vi.fn(() => false)
+    const probeLandlock = vi.fn(() => 'partial' as const)
+    const { sandbox } = await setup({}, { platform: 'linux', probeBwrap, probeLandlock, landlockLauncher: fakeLauncher() })
+    expect(await sandbox.describe()).toBeUndefined()
+    expect(probeBwrap).not.toHaveBeenCalled()
+    expect(probeLandlock).not.toHaveBeenCalled()
+    await sandbox.confine(['true'], RO)
+    expect(await sandbox.describe()).toEqual({ runner: 'landlock', enforcement: 'partial' })
+    expect(await sandbox.describe()).toEqual({ runner: 'landlock', enforcement: 'partial' })
+    expect(probeBwrap).toHaveBeenCalledTimes(1)
+    expect(probeLandlock).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports the sole macOS runner without probing', async () => {
+    const probeSeatbelt = vi.fn(() => false)
+    const { sandbox } = await setup({}, { platform: 'darwin', probeSeatbelt, seatbeltExec: fakeSeatbeltExec(1) })
+    expect(await sandbox.describe()).toEqual({ runner: 'seatbelt', enforcement: 'full' })
+    expect(probeSeatbelt).not.toHaveBeenCalled()
+  })
+
+  it('returns no description when the platform has no chain', async () => {
+    const { sandbox } = await setup({}, { platform: 'aix' })
+    expect(await sandbox.describe()).toBeUndefined()
+  })
+
+  it('returns no description when the chain is unavailable and leaves confinement failing closed', async () => {
+    const { sandbox } = await setup({}, { platform: 'linux', probeBwrap: () => false, probeLandlock: () => 'unusable' })
+    expect(await sandbox.describe()).toBeUndefined()
+    await expect(sandbox.confine(['true'], RO)).rejects.toBeInstanceOf(SandboxUnavailableError)
+    expect(await sandbox.describe()).toBeUndefined()
+  })
+
+  it('reports no runner for an operator-supplied runnerCommand', async () => {
+    const { sandbox } = await setup({ runnerCommand: ['fake-runner'], runnerFailureSignatures: ['fake-runner failed'] }, { platform: 'linux', probeBwrap: () => true })
+    expect(await sandbox.describe()).toBeUndefined()
+  })
+
+  it('reports the Windows ACL runner as partial', async () => {
+    const { sandbox } = await setup({}, { platform: 'win32', windowsAclRunnerArgs: ['node', 'runner.js'], windowsAclRunnerEntry: absentRunnerEntry() })
+    expect(await sandbox.describe()).toEqual({ runner: 'windows-acl', enforcement: 'partial' })
+  })
+
+  it('rejects an aborted description without selecting a runner', async () => {
+    const probeBwrap = vi.fn(() => true)
+    const { sandbox } = await setup({}, { platform: 'linux', probeBwrap })
+    const reason = new Error('cancel description')
+    await expect(sandbox.describe(AbortSignal.abort(reason))).rejects.toBe(reason)
+    expect(probeBwrap).not.toHaveBeenCalled()
   })
 })

@@ -3,8 +3,7 @@
   - navigation:
     - button "通用设置"
     - button "模型"
-    - button "插件管理"
-    - button "Agent 预设"
+    - button "会话模式"
   - button "打开配置文件"
   - button "关闭"
   - heading "通用设置" [level=2]
@@ -31,7 +30,7 @@
     - button "回答结束后"
     - text: 收起后显示的回复 工作步骤收起后，保留哪些助手回复
     - button "全部回复"
-    - text: 显示代码工作视图 开启后，显示轨迹、本轮代码差异，可选择完整的 Agent 预设切换
+    - text: 显示代码工作视图 开启后，显示轨迹和本轮代码差异
     - switch "显示代码工作视图" [checked]
     - text: 性能与用量 选择性能与用量信息展示的详细程度
     - button "详细"
@@ -46,6 +45,8 @@
     - heading "数据管理" [level=3]
     - text: 在使用官方模型 API 时上传 Session Log 帮助改进 DeepSeek 模型与产品
     - switch "在使用官方模型 API 时上传 Session Log"
+    - text: 导入 DeepSeek 会话 从 DeepSeek 账号或官网导出的 ZIP 文件导入聊天记录，在 DeepSeek Harness 中继续对话
+    - button "导入"
   - region "版本与更新":
     - heading "版本与更新" [level=3]
     - text: 当前版本：{{version}}
