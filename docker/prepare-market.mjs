@@ -3,11 +3,13 @@ import { spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { pluginMarketPackages, seedPluginMarketStorage, tarballMarketPackages, workbenchMarketPackages } from '../apps/desktop/src/plugin-market.ts'
+import { marketStoragePackages, pluginMarketPackages, seedPluginMarketStorage, tarballMarketPackages, workbenchMarketPackages } from '../apps/desktop/src/plugin-market.ts'
 import { prepareOfflineDependencies } from '../market-registry/prepare-offline-dependencies.mjs'
-import { prepareMindWorkbench, mindWorkbenchVersion } from '../market-registry/prepare-mind-workbench.mjs'
-import { prepareVisualWorkflow, visualWorkflowVersion } from '../market-registry/prepare-visual-workflow.mjs'
+import { prepareMindWorkbench } from '../market-registry/prepare-mind-workbench.mjs'
+import { prepareReviewedPlugins } from '../market-registry/prepare-reviewed-plugins.mjs'
+import { prepareVisualWorkflow } from '../market-registry/prepare-visual-workflow.mjs'
 import { prepareWorkflowRuntime } from '../market-registry/prepare-workflow-runtime.mjs'
+import { evaluatePluginCompatibility, pluginCompatibilityWarning } from '../packages/boot/app-boot/lib/index.js'
 
 const source = resolve(import.meta.dirname, '../market-registry')
 const output = resolve(process.argv[2])
@@ -33,16 +35,24 @@ try {
     mkdirSync(dirname(alias), { recursive: true })
     copyFileSync(packed, alias)
   }
+  await prepareReviewedPlugins(staging)
   await prepareMindWorkbench(staging)
-  versions.add(`dsh-mind-workbench@${mindWorkbenchVersion}`)
   await prepareVisualWorkflow(staging, { allowDownload: true })
-  versions.add(`dsh-visual-workflow@${visualWorkflowVersion}`)
   await prepareOfflineDependencies({ lockPath: join(source, 'offline-dependencies.lock.json'), tarballsDir: staging,
     cacheDir: process.env.DSH_MARKET_CACHE })
   await prepareWorkflowRuntime(staging)
-  const packages = tarballMarketPackages(staging)
-  for (const item of [...pluginMarketPackages(join(source, 'plugins.json')), ...workbenchMarketPackages(join(source, 'workbenches.json'))]) {
-    if (!versions.has(`${item.name}@${item.version}`)) throw new Error(`Missing catalog tarball: ${item.name}@${item.version}`)
+  const catalog = [...pluginMarketPackages(join(source, 'plugins.json')), ...workbenchMarketPackages(join(source, 'workbenches.json'))]
+  const packages = marketStoragePackages(tarballMarketPackages(staging), catalog)
+  for (const item of catalog) {
+    const filename = `${item.name.replace(/^@/u, '').replaceAll('/', '-')}-${item.version}.tgz`
+    const result = spawnSync('tar', ['-xOf', join(staging, filename), 'package/package.json'], {
+      encoding: 'utf8', timeout: 30_000, maxBuffer: 1024 * 1024,
+    })
+    if (result.error || result.status !== 0) throw new Error(`Missing catalog tarball: ${filename}`, { cause: result.error })
+    const manifest = JSON.parse(result.stdout)
+    if (manifest.name !== item.name || manifest.version !== item.version) throw new Error(`Wrong catalog package in ${filename}`)
+    const issue = evaluatePluginCompatibility(manifest)
+    if (issue) throw new Error(pluginCompatibilityWarning(issue))
   }
   mkdirSync(output, { recursive: true })
   seedPluginMarketStorage(join(output, 'storage'), staging, packages)

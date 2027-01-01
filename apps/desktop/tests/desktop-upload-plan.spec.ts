@@ -135,7 +135,7 @@ describe('desktop upload plan', () => {
           expect(request.method).toBe('PUT')
           expect(request.path).toBe(`/${artifact.key}`)
           expect(request.body).toEqual(await readFile(artifact.path))
-          expect(request.headers['content-disposition']).toBe(`attachment; filename="deepseek-harness-1.2.3-${target}.${target === 'win-x64' ? 'exe' : 'dmg'}"`)
+          expect(request.headers['content-disposition']).toBe(`attachment; filename="zhishu-1.2.3-${target}.${target === 'win-x64' ? 'exe' : 'dmg'}"`)
           expect(JSON.parse(await readFile(join(directory, 'result.json'), 'utf8'))).toMatchObject({
             success: true, confirmedPuts: 1, publicReadback: 'not-performed',
           })
@@ -158,7 +158,7 @@ describe('desktop upload plan', () => {
     expect(plan.artifacts[0]).toMatchObject({
       path: join(paths.artifactsRoot, 'zhishu-1.2.3-alpha.4-win-x64.exe'),
       key: 'desktop/dsh-latest-windows-x64.exe', channelMetadata: false,
-      contentDisposition: 'attachment; filename="deepseek-harness-1.2.3-alpha.4-win-x64.exe"',
+      contentDisposition: 'attachment; filename="zhishu-1.2.3-alpha.4-win-x64.exe"',
     })
   })
 
@@ -261,6 +261,23 @@ describe('desktop upload plan', () => {
     }
     await expect(JSON.stringify(plan.artifacts.map(({ key, contents }) => ({ key, contents })), null, 2) + '\n')
       .toMatchFileSnapshot(`./expected/test-release-upload-${target}.json`)
+  })
+
+  it('publishes the ARM64 installer and its update feed under win-arm64', async () => {
+    const plan = await createDesktopUploadPlan('win-arm64', await fixture('win-arm64'))
+    const prefix = `dsh-desk/${RELEASE_ID}`
+    const installer = `${prefix}/bin/win-arm64/zhishu-1.2.3-win-arm64.exe`
+    const feed = plan.artifacts.find(file => file.channelMetadata)!
+    expect(feed.key).toBe(`${prefix}/feeds/win-arm64/nightly.yml`)
+    expect(load(feed.contents!)).toMatchObject({ files: [{ url: `${TEST_ORIGIN}/${installer}` }] })
+    expect(plan.artifacts.map(file => file.key)).toContain(installer)
+  })
+
+  it('rejects an x64 completion record copied into an ARM64 release', async () => {
+    const arm = await fixture('win-arm64')
+    const intel = await fixture('win-x64')
+    await writeFile(join(arm.artifactsRoot, 'win-arm64-release.json'), await readFile(join(intel.artifactsRoot, 'win-x64-release.json')))
+    await expect(createDesktopUploadPlan('win-arm64', arm)).rejects.toThrow(/does not match/u)
   })
 
   it('rejects a changed or missing release ID before uploading a completed package', async () => {
@@ -366,15 +383,15 @@ describe('desktop upload plan', () => {
       environment: { ...stablePaths.environment, DSH_DESKTOP_UPDATE_CHANNEL: 'nightly' },
     })
     expect(toNightly.artifacts.map(artifact => artifact.key)).toEqual([
-      'dsh-desk/bin/mac-arm64/deepseek-harness-1.2.3-rc.1-mac-arm64.dmg',
-      'dsh-desk/bin/mac-arm64/deepseek-harness-1.2.3-rc.1-mac-arm64.zip',
-      'dsh-desk/bin/mac-arm64/deepseek-harness-1.2.3-rc.1-mac-arm64.zip.blockmap',
+      'dsh-desk/bin/mac-arm64/zhishu-1.2.3-rc.1-mac-arm64.dmg',
+      'dsh-desk/bin/mac-arm64/zhishu-1.2.3-rc.1-mac-arm64.zip',
+      'dsh-desk/bin/mac-arm64/zhishu-1.2.3-rc.1-mac-arm64.zip.blockmap',
       'dsh-desk/feeds/mac-arm64/nightly-mac.yml',
     ])
     expect(load(toNightly.artifacts[3]!.contents!)).toMatchObject({
       version: '1.2.3-rc.1',
       stagingPercentage: 25,
-      files: [{ url: 'https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-1.2.3-rc.1-mac-arm64.zip' }],
+      files: [{ url: 'https://download.deepseek.com/dsh-desk/bin/mac-arm64/zhishu-1.2.3-rc.1-mac-arm64.zip' }],
     })
     await expect(createDesktopUploadPlan('mac-arm64', {
       ...stablePaths,

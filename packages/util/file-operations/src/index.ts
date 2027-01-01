@@ -1,7 +1,7 @@
 /**
  * The `FileSystem` file-operation rules as one function over a machine's `node:fs/promises` and `node:path`, which
- * references only its parameters and JavaScript globals. An execution environment runs it from its source text on the
- * machine where the file lives, because `ctx.environments.define()` sends only that text; `FileOperationEnv.limits` and
+ * references only its parameters and JavaScript globals. An execution host runs it from its source text on the
+ * machine where the file lives, because `ctx.execHosts.define()` sends only that text; `FileOperationEnv.limits` and
  * `FileOperationEnv.sandbox` carry such a run's message bound and write sandbox. `fileOperations` builds the
  * `FileSystem` methods on a runner of that function.
  * @module @deepseek-ai/dsh-util-file-operations
@@ -12,7 +12,8 @@ import type * as nodePath from 'node:path'
 import type { BigIntStats } from 'node:fs'
 import {
   FS_ERROR_CODES, FsError, FsTargetKey, FsVersion,
-  type FileSystem, type FsDirEntry, type FsEditRequest, type FsErrorCode, type FsTarget, type FsWriteIntent,
+  type FileSystem, type FsCreateMode, type FsDirEntry, type FsEditRequest, type FsErrorCode, type FsInfo, type FsTarget,
+  type FsWriteIntent, type FsWriteOptions,
 } from '@deepseek-ai/dsh-fs'
 import { applyHunks, type PatchHunk } from '@deepseek-ai/dsh-fs-patch'
 
@@ -60,7 +61,7 @@ export interface FileOperationEnv {
   /** Cancels the operation at its checkpoints with `FS_ABORTED`. */
   readonly signal?: AbortSignal
   /**
-   * Bound on the result of a list, read, edit or load, as an execution environment's connection sets it: text whose
+   * Bound on the result of a list, read, edit or load, as an execution host's connection sets it: text whose
    * UTF-16 units at two bytes each, plus a 4096-byte margin, exceed `maxMessageBytes` fails with `FS_TOO_LARGE`.
    * Omitted: unbounded.
    */
@@ -68,7 +69,7 @@ export interface FileOperationEnv {
   /** Native publication steps and test hooks. */
   readonly hooks?: FileOperationHooks
   /**
-   * The run's sandbox where the machine fences writes, as an execution environment's run does. A move checks with it
+   * The run's sandbox where the machine fences writes, as an execution host's run does. A move checks with it
    * that its source may be removed before it publishes anything, so a denied source leaves no copy behind. Omitted where
    * the caller checks every path before the operation runs.
    */
@@ -93,6 +94,7 @@ export type FileOperationRequest =
   | { readonly op: 'list'; readonly path: string; readonly display: string }
   | { readonly op: 'lstat'; readonly path: string; readonly cwd: string | undefined }
   | { readonly op: 'read'; readonly path: string; readonly display: string }
+  | { readonly op: 'readRegular'; readonly path: string; readonly cwd: string | undefined; readonly streamMinSize?: number }
   | {
     readonly op: 'text'
     readonly bytes: Uint8Array
@@ -106,11 +108,20 @@ export type FileOperationRequest =
   }
   | { readonly op: 'bytes'; readonly path: string; readonly display: string; readonly maxBytes: number }
   | {
+    readonly op: 'byteRange'
+    readonly path: string
+    readonly display: string
+    readonly offset: number
+    readonly length: number
+  }
+  | {
     readonly op: 'write'
     readonly path: string
     readonly display: string
     readonly content: string | Uint8Array
-    readonly expected: FsWriteIntent | undefined
+    readonly options: FsWriteOptions
+    /** Write guards belong in options.expected, including on requests assembled with object spread. */
+    readonly expected?: never
     readonly basisMaxBytes: number
   }
   | { readonly op: 'edit'; readonly path: string; readonly display: string; readonly edit: FsEditRequest; readonly expected: string | undefined }
@@ -164,9 +175,17 @@ export interface FileOperationResults {
   list: Array<{ name: string; display: string; real: string; info: FileOperationInfo | null }>
   lstat: FileOperationInfo | null
   read: string
+  /** Compound resolve, stat, and bounded UTF-8 read; `stream` stops before reading when `size >= streamMinSize`. */
+  readRegular:
+    | { status: 'absent'; display: string; real: string }
+    | { status: 'not-file'; display: string; real: string; info: FileOperationInfo }
+    | { status: 'stream'; display: string; real: string; info: FileOperationInfo }
+    | { status: 'file'; display: string; real: string; info: FileOperationInfo; content: string }
   /** One decoded step of a streamed read: its text and the split character it carries. */
   text: { text: string; tail: Uint8Array }
   bytes: Uint8Array
+  /** A bounded byte window read from `offset`; shorter than requested at end of file. */
+  byteRange: Uint8Array
   /** `before` is the LF-normalized previous text, or null without a text basis below `basisMaxBytes`. */
   write: { operation: 'create' | 'update'; version: string; before: string | null }
   /** LF-normalized text before and after the edit. */
@@ -186,7 +205,7 @@ export interface FileOperationResults {
 
 /**
  * Perform one file operation. It references only its parameters and JavaScript globals (`Buffer`, `TextDecoder`), and
- * keeps no module state; a change must keep it so, because an execution environment evaluates its source text in another
+ * keeps no module state; a change must keep it so, because an execution host evaluates its source text in another
  * process. That run's `fs` throws errors of another realm, so errors are read by their fields, never by `instanceof`.
  * Failures carry an `FS_*` `code` and their diagnostic, or are defects without a code; {@link fileOperationError} turns
  * them into `FsError`s. A publication or removal that the environment's file guard refuses with code `SANDBOX_DENIED`
@@ -195,10 +214,11 @@ export interface FileOperationResults {
  * Text is UTF-8: a read rejects a NUL byte in its first 8192 bytes, and a mutation that reads text rejects any NUL.
  * Edits match literal text on LF-normalized content and store it back in the file's line-ending style, CRLF when CRLF
  * pairs outnumber lone LFs in the first 4096 characters. Mutations check the version guard immediately before
- * publishing; publication writes an owner-only file in a private sibling staging directory, syncs it, carries the
- * existing file mode, and renames it over the target, or links it for a guarded creation so a concurrent creator is
- * never replaced. Cancellation is observed until publication; a move that published its destination still removes
- * its source.
+ * publishing. Publication syncs an owner-only file in a private sibling directory, then sets its final permissions.
+ * On POSIX, new files use the caller's createMode subject to the host's umask, for both text and bytes.
+ * Replacements keep the target's rwx bits and moves keep the source's. A guarded creation links the file to
+ * avoid replacing a concurrent creation. Other writes rename it over the target. Cancellation is observed until
+ * publication. A move that published its destination still removes its source.
  * @param request - the operation.
  * @param env - the machine the file lives on.
  * @returns the operation's {@link FileOperationResults} entry.
@@ -214,7 +234,7 @@ export async function fileOperation(
   const fail = (code: string, message: string, cause?: unknown): Error =>
     Object.assign(new Error(message), cause === undefined ? { code } : { code, cause })
   const codeOf = (error: unknown): unknown => (error as { code?: unknown } | null)?.code
-  // An execution environment runs this function in its own realm, where `instanceof Error` fails for the errors its
+  // An execution host runs this function in its own realm, where `instanceof Error` fails for the errors its
   // `fs` throws, so errors are read by their fields.
   const messageOf = (error: unknown): string => {
     const message = (error as { message?: unknown } | null)?.message
@@ -224,7 +244,7 @@ export async function fileOperation(
   const absent = (error: unknown): boolean => codeOf(error) === 'ENOENT' || codeOf(error) === 'ENOTDIR'
   const permission = (error: unknown): boolean => codeOf(error) === 'EACCES' || codeOf(error) === 'EPERM'
   const abortError = (error: unknown): boolean => (error as { name?: unknown } | null)?.name === 'AbortError'
-  // An execution environment's file guard refuses a write outside the run's policy with this code; it is a policy
+  // An execution host's file guard refuses a write outside the run's policy with this code; it is a policy
   // denial, not an errno failure, and keeps the guard's message, which names the path, the mode and the roots.
   const sandboxDenied = (error: unknown): Error | undefined =>
     codeOf(error) === 'SANDBOX_DENIED' ? fail('FS_SANDBOX_DENIED', messageOf(error), error) : undefined
@@ -243,7 +263,7 @@ export async function fileOperation(
   // A string counts at most two bytes per UTF-16 code unit; the margin covers the rest of the result message.
   const fits = (units: number): boolean => env.limits === undefined || units * 2 + 4096 <= env.limits.maxMessageBytes
   const tooLarge = (verb: string, display: string): Error =>
-    fail('FS_TOO_LARGE', `cannot ${verb} "${display}": larger than the environment connection carries`)
+    fail('FS_TOO_LARGE', `cannot ${verb} "${display}": larger than the execution host connection carries`)
   const changed = (verb: string, display: string): Error => fail('FS_STALE_VERSION', `cannot ${verb} "${display}": file changed since it was read`)
 
   const versionOf = (info: BigIntStats): string => `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`
@@ -275,6 +295,27 @@ export async function fileOperation(
     if (!existing.isFile()) throw fail('FS_NOT_REGULAR_FILE', `cannot ${verb} "${display}": not a regular file`)
     if (expected !== undefined && versionOf(existing) !== expected) throw changed(verb, display)
     return existing
+  }
+  // The execution host runs this source without access to the isFsCreateMode import.
+  const isCreateMode = (value: unknown): value is FsCreateMode =>
+    typeof value === 'number' && Number.isInteger(value) && value >= 0o000 && value <= 0o777
+  const requireWriteOptions = (input: { display: string; options: unknown; expected?: unknown }): FsWriteOptions => {
+    const { display, options } = input
+    const invalid = () => fail('FS_INVALID_ARGUMENT',
+      `cannot write "${display}": set createMode to an integer from 0o000 through 0o777 and put the write guard in options.expected`)
+    if (input.expected !== undefined) throw invalid()
+    if (typeof options !== 'object' || options === null || !('createMode' in options)) throw invalid()
+    if (Object.keys(options).some(key => key !== 'createMode' && key !== 'expected')) throw invalid()
+    const { createMode } = options
+    if (!isCreateMode(createMode)) throw invalid()
+    const guard = 'expected' in options ? options.expected : undefined
+    if (guard === undefined) return { createMode }
+    if (typeof guard !== 'object' || guard === null || !('kind' in guard)) throw invalid()
+    if (guard.kind === 'createIfAbsent' && Object.keys(guard).length === 1) return { createMode, expected: { kind: guard.kind } }
+    if (guard.kind === 'replaceIfVersion' && 'version' in guard && typeof guard.version === 'string' && Object.keys(guard).length === 2) {
+      return { createMode, expected: { kind: guard.kind, version: guard.version as FsVersion } }
+    }
+    throw invalid()
   }
   const writeTarget = async (path: string, display: string, expected: FsWriteIntent | undefined): Promise<BigIntStats | null> => {
     const existing = await probe(path)
@@ -350,6 +391,10 @@ export async function fileOperation(
     } finally {
       checkAborted(verb)
     }
+  }
+  const readTextChecked = async (path: string, display: string, size: number): Promise<string> => {
+    if (!fits(size)) throw tooLarge('read', display)
+    return decode(await readFile(path, display, 'read'), 'read', display)
   }
   // Text for a literal edit or patch: any NUL rejects, and the result is LF-normalized with the stored style.
   const readForEdit = async (path: string, display: string): Promise<{ content: string; crlf: boolean }> => {
@@ -448,17 +493,21 @@ export async function fileOperation(
     }
     throw fail('FS_IO_ERROR', `cannot write "${display}": ${messageOf(error)}`, error)
   }
+  type Publication =
+    | { kind: 'create'; createMode: FsCreateMode; createIfAbsent: boolean }
+    | { kind: 'replace'; preserveFrom: BigIntStats }
+    | { kind: 'move'; preserveFrom: BigIntStats; existingDestination: boolean; createIfAbsent: boolean }
+
   /**
    * Atomically publish `content` at `path`. On Windows an existing destination keeps its security descriptor through
    * the DACL and replacement hooks; a replaced destination that vanished during staging is recreated by rename.
    */
   const publish = async (
-    path: string, display: string, content: string | Uint8Array, mode: number | undefined,
-    options: { createIfAbsent?: boolean; existingDestination?: boolean; cancellable?: boolean } = {},
+    path: string, display: string, content: string | Uint8Array, publication: Publication,
   ): Promise<void> => {
-    const cancellable = options.cancellable ?? true
+    const cancellable = publication.kind !== 'move'
     const check = (): void => { if (cancellable) checkAborted('write') }
-    const existingDestination = options.existingDestination ?? mode !== undefined
+    const existingDestination = publication.kind === 'move' ? publication.existingDestination : publication.kind === 'replace'
     const platform = hooks.platform ?? env.platform
     check()
     const directory = P.dirname(path)
@@ -473,7 +522,15 @@ export async function fileOperation(
       await fs.mkdir(stagingDir, { mode: 0o700 })
       stagingCreated = true
       await fs.chmod(stagingDir, 0o700)
-      handle = await fs.open(tempPath, 'wx', 0o600)
+      let finalMode: number | undefined
+      if (publication.kind === 'create' && platform !== 'win32') {
+        // Read the host's masked mode before restricting the empty file for staging.
+        handle = await fs.open(tempPath, 'wx', publication.createMode)
+        finalMode = (await handle.stat()).mode & publication.createMode
+      } else {
+        handle = await fs.open(tempPath, 'wx', 0o600)
+        if (publication.kind !== 'create') finalMode = Number(publication.preserveFrom.mode & 0o777n)
+      }
       await handle.chmod(0o600)
       if (platform === 'win32' && existingDestination) await hooks.copyFileDacl?.(path, tempPath)
       // Text is written as UTF-8; bytes are stored verbatim.
@@ -483,11 +540,11 @@ export async function fileOperation(
       })
       await handle.sync()
       await hooks.inspectTemp?.({ stagingDir, tempPath })
-      if (mode !== undefined) await handle.chmod(mode)
+      if (finalMode !== undefined) await handle.chmod(finalMode)
       await handle.close()
       handle = undefined
       check()
-      if (options.createIfAbsent === true) {
+      if (publication.kind !== 'replace' && publication.createIfAbsent) {
         try {
           await (hooks.linkFile ?? fs.link)(tempPath, path)
         } catch (error) {
@@ -539,7 +596,7 @@ export async function fileOperation(
       await (hooks.removeFile ?? fs.rm)(path)
       return null
     } catch (error) {
-      // An execution environment's file guard refuses the removal with its own message.
+      // An execution host's file guard refuses the removal with its own message.
       if (codeOf(error) === 'SANDBOX_DENIED') return { code: 'FS_SANDBOX_DENIED', message: messageOf(error), cause: error }
       const code = permission(error) ? 'FS_PERMISSION_DENIED' : 'FS_IO_ERROR'
       return { code, message: `cannot delete "${display}": ${messageOf(error)}`, cause: error }
@@ -643,8 +700,19 @@ export async function fileOperation(
     case 'read': {
       const { path, display } = request
       const info = await statRegular(path, display)
-      if (!fits(Number(info.size))) throw tooLarge('read', display)
-      return result('read', decode(await readFile(path, display, 'read'), 'read', display))
+      return result('read', await readTextChecked(path, display, Number(info.size)))
+    }
+    case 'readRegular': {
+      checkAborted('read')
+      const { display, real } = await resolveTarget(request.cwd ?? env.cwd, request.path)
+      const stat = await probe(real)
+      if (stat === null) return result('readRegular', { status: 'absent', display, real })
+      const info = describe(stat)
+      if (info.type !== 'file') return result('readRegular', { status: 'not-file', display, real, info })
+      if (request.streamMinSize !== undefined && info.size >= request.streamMinSize) {
+        return result('readRegular', { status: 'stream', display, real, info })
+      }
+      return result('readRegular', { status: 'file', display, real, info, content: await readTextChecked(real, display, info.size) })
     }
     case 'text': {
       // One step of a streamed read: the same NUL sample and UTF-8 rule a whole-file read applies.
@@ -708,15 +776,52 @@ export async function fileOperation(
       }
       return result('bytes', content)
     }
+    case 'byteRange': {
+      const { path, display, offset, length } = request
+      await statRegular(path, display)
+      checkAborted('read')
+      if (length === 0) return result('byteRange', new Uint8Array(0))
+      if (env.limits !== undefined && length + 4096 > env.limits.maxMessageBytes) throw tooLarge('read', display)
+      const chunks: Uint8Array[] = []
+      let total = 0
+      try {
+        const handle = await fs.open(path, 'r')
+        try {
+          while (total < length) {
+            checkAborted('read')
+            const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, length - total))
+            const { bytesRead } = await handle.read(chunk, 0, chunk.length, offset + total)
+            if (bytesRead === 0) break
+            chunks.push(chunk.subarray(0, bytesRead))
+            total += bytesRead
+          }
+        } finally {
+          await handle.close()
+        }
+      } catch (error) {
+        throw classify('read', display, error)
+      }
+      checkAborted('read')
+      const content = new Uint8Array(total)
+      let at = 0
+      for (const chunk of chunks) {
+        content.set(chunk, at)
+        at += chunk.length
+      }
+      return result('byteRange', content)
+    }
     case 'write': {
-      const { path, display, content, expected, basisMaxBytes } = request
+      const { path, display, content, basisMaxBytes } = request
+      const { createMode, expected } = requireWriteOptions(request)
       const existing = await writeTarget(path, display, expected)
       const before = existing !== null && typeof content === 'string' && Buffer.byteLength(content, 'utf8') < basisMaxBytes
         ? await basis(path, basisMaxBytes)
         : null
-      await publish(path, display, content, existing === null ? undefined : Number(existing.mode & 0o777n), {
-        createIfAbsent: expected?.kind === 'createIfAbsent',
-      })
+      if (existing === null) {
+        await publish(path, display, content, { kind: 'create', createMode, createIfAbsent: expected?.kind === 'createIfAbsent' })
+      } else {
+        await publish(path, display, content, { kind: 'replace', preserveFrom: existing })
+      }
       return result('write', { operation: existing === null ? 'create' : 'update', version: await versionAfter(path), before })
     }
     case 'edit': {
@@ -727,7 +832,7 @@ export async function fileOperation(
       const { content: before, crlf } = await readForEdit(path, display)
       const after = literalEdit(before, edit, display)
       if (!fits(before.length + after.length)) throw tooLarge('edit', display)
-      await publish(path, display, restore(after, crlf), Number(existing.mode & 0o777n))
+      await publish(path, display, restore(after, crlf), { kind: 'replace', preserveFrom: existing })
       return result('edit', { version: await versionAfter(path), before, after })
     }
     case 'load': {
@@ -740,7 +845,7 @@ export async function fileOperation(
     case 'store': {
       const { path, display, verb, content, crlf, version } = request
       const existing = await requireFile(path, display, verb, version)
-      await publish(path, display, restore(content, crlf), Number(existing.mode & 0o777n))
+      await publish(path, display, restore(content, crlf), { kind: 'replace', preserveFrom: existing })
       return result('store', { version: await versionAfter(path) })
     }
     case 'delete': {
@@ -766,8 +871,9 @@ export async function fileOperation(
       await hooks.inspectBeforeMutation?.(source)
       checkAborted('move')
       // After this checkpoint both effects complete and are reported, even if cancellation arrives.
-      await publish(destination, destinationDisplay, stored, Number(sourceInfo.mode & 0o777n), {
-        createIfAbsent: expected?.kind === 'createIfAbsent', existingDestination: existing !== null, cancellable: false,
+      await publish(destination, destinationDisplay, stored, {
+        kind: 'move', preserveFrom: sourceInfo,
+        createIfAbsent: expected?.kind === 'createIfAbsent', existingDestination: existing !== null,
       })
       const operation = existing === null ? 'create' : 'update'
       const version = await versionAfter(destination)
@@ -794,10 +900,27 @@ export function fileOperationError(error: unknown): unknown {
 /** Runs one {@link fileOperation} on some machine; every filesystem failure rejects as an `FsError`. */
 export type FileOperationRunner = <R extends FileOperationRequest>(request: R, signal?: AbortSignal) => Promise<FileOperationResults[R['op']]>
 
-/** The `FileSystem` operations built on a {@link FileOperationRunner}. */
-export type SharedFileOperations = Pick<FileSystem,
-  | 'resolve' | 'processPath' | 'stat' | 'lstat' | 'readText' | 'readBytes' | 'listDir'
-  | 'writeText' | 'writeBytes' | 'editText' | 'patchText' | 'deleteFile' | 'moveFile'>
+/** Outcome of a compound resolve, stat, and bounded UTF-8 read of one path. */
+export type RegularReadResult =
+  | { readonly status: 'absent'; readonly target: FsTarget }
+  | { readonly status: 'not-file' | 'stream'; readonly target: FsTarget; readonly info: FsInfo }
+  | { readonly status: 'file'; readonly target: FsTarget; readonly info: FsInfo; readonly content: string }
+
+/** The `FileSystem` operations built on a {@link FileOperationRunner}, plus compound `readRegular`. */
+export interface SharedFileOperations extends Pick<FileSystem,
+  | 'resolve' | 'processPath' | 'stat' | 'lstat' | 'readText' | 'readBytes' | 'readByteRange' | 'listDir'
+  | 'writeText' | 'writeBytes' | 'editText' | 'patchText' | 'deleteFile' | 'moveFile'> {
+  /**
+   * Resolve, stat, and read a regular UTF-8 file in one operation.
+   * @param path - path to read.
+   * @param options - resolution directory, cancellation signal, and optional streaming size threshold.
+   * @returns absent, non-regular, stream-threshold, or full UTF-8 content with target and stat metadata.
+   */
+  readRegular(
+    path: string,
+    options?: { readonly cwd?: string; readonly signal?: AbortSignal; readonly streamMinSize?: number },
+  ): Promise<RegularReadResult>
+}
 
 /**
  * The `FileSystem` operations of one machine. Patch hunks apply in the calling process between a `load` and a
@@ -806,7 +929,7 @@ export type SharedFileOperations = Pick<FileSystem,
  * @param options - `keyOf` and `pathOf` convert between a realpath and a target key; `cwd` is the default directory of
  *   relative paths (undefined: the machine's); `expandPath` rewrites a requested path first; `basisMaxBytes` bounds
  *   each diff basis; `maxTextUnits` bounds, in UTF-16 units, the loaded text plus its patched text for a patch or a
- *   move with hunks (`FS_TOO_LARGE`), as an execution environment's connection requires.
+ *   move with hunks (`FS_TOO_LARGE`), as an execution host's connection requires.
  * @returns the operations; mutations hold no locks of their own.
  */
 export function fileOperations(run: FileOperationRunner, options: {
@@ -827,6 +950,8 @@ export function fileOperations(run: FileOperationRunner, options: {
     return result
   }
   const metadata = (info: FileOperationInfo) => ({ version: FsVersion(info.version), type: info.type, size: info.size })
+  const statInfo = (info: FileOperationInfo): FsInfo => ({ ...metadata(info), type: info.type as FsInfo['type'] })
+  const targetOf = (display: string, real: string): FsTarget => ({ targetKey: FsTargetKey(keyOf(real)), displayPath: display })
   const patched = (target: FsTarget, content: string, hunks: readonly PatchHunk[] | undefined): string => {
     if (hunks === undefined) return content
     const result = applyHunks(content, hunks)
@@ -834,7 +959,7 @@ export function fileOperations(run: FileOperationRunner, options: {
       throw new FsError(`cannot patch "${target.displayPath}": hunk at patch line ${result.failure.hunkLineNumber} (${result.failure.stage}) does not match`, 'FS_PATCH_MISMATCH')
     }
     if (options.maxTextUnits !== undefined && content.length + result.after.length > options.maxTextUnits) {
-      throw new FsError(`cannot patch "${target.displayPath}": larger than the environment connection carries`, 'FS_TOO_LARGE')
+      throw new FsError(`cannot patch "${target.displayPath}": larger than the execution host connection carries`, 'FS_TOO_LARGE')
     }
     return result.after
   }
@@ -845,37 +970,53 @@ export function fileOperations(run: FileOperationRunner, options: {
       const { display, real } = await checked(
         'resolve', opts?.signal, () => run({ op: 'resolve', path: expand(path), cwd: cwdOf(opts?.cwd) }, opts?.signal),
       )
-      return { targetKey: FsTargetKey(keyOf(real)), displayPath: display }
+      return targetOf(display, real)
     },
     processPath: pathOf,
     async stat(target, signal) {
       const info = await checked('stat', signal, () => run({ op: 'stat', path: pathOf(target) }, signal))
       // `stat` follows links, so the type is never a link.
-      return info === null ? undefined : { ...metadata(info), type: info.type as 'file' | 'directory' | 'other' }
+      return info === null ? undefined : statInfo(info)
     },
     async lstat(path, opts, signal) {
       const info = await checked('lstat', signal, () => run({ op: 'lstat', path: expand(path), cwd: cwdOf(opts?.cwd) }, signal))
       return info === null ? undefined : metadata(info)
     },
     readText: (target, signal) => run({ op: 'read', path: pathOf(target), display: target.displayPath }, signal),
+    async readRegular(path, opts) {
+      const outcome = await checked(
+        'read',
+        opts?.signal,
+        () => run({
+          op: 'readRegular', path: expand(path), cwd: cwdOf(opts?.cwd),
+          ...opts?.streamMinSize === undefined ? {} : { streamMinSize: opts.streamMinSize },
+        }, opts?.signal),
+      )
+      const target = targetOf(outcome.display, outcome.real)
+      if (outcome.status === 'absent') return { status: 'absent', target }
+      const info = statInfo(outcome.info)
+      return outcome.status === 'file' ? { status: 'file', target, info, content: outcome.content } : { status: outcome.status, target, info }
+    },
     readBytes: (target, signal, maxBytes) => run({ op: 'bytes', path: pathOf(target), display: target.displayPath, maxBytes }, signal),
+    readByteRange: (target, range, signal) =>
+      run({ op: 'byteRange', path: pathOf(target), display: target.displayPath, offset: range.offset, length: range.length }, signal),
     async listDir(target, signal): Promise<FsDirEntry[]> {
       const entries = await run({ op: 'list', path: pathOf(target), display: target.displayPath }, signal)
       return entries.map(({ name, display, real, info }) => ({
         name,
         type: (info?.type ?? 'other') as FsDirEntry['type'],
-        target: { targetKey: FsTargetKey(keyOf(real)), displayPath: display },
+        target: targetOf(display, real),
         ...info === null ? {} : { version: FsVersion(info.version) },
         ...info?.type === 'file' ? { size: info.size } : {},
       }))
     },
-    async writeText(target, content, expected, signal) {
-      const outcome = await run({ op: 'write', path: pathOf(target), display: target.displayPath, content, expected, basisMaxBytes }, signal)
+    async writeText(target, content, options, signal) {
+      const outcome = await run({ op: 'write', path: pathOf(target), display: target.displayPath, content, options, basisMaxBytes }, signal)
       // LF-normalized to share the diff basis with `before`: a CRLF overwrite must not read as every line changed.
       return { ...outcome, version: FsVersion(outcome.version), after: content.replaceAll('\r\n', '\n') }
     },
-    async writeBytes(target, data, expected, signal) {
-      const outcome = await run({ op: 'write', path: pathOf(target), display: target.displayPath, content: data, expected, basisMaxBytes: 0 }, signal)
+    async writeBytes(target, data, options, signal) {
+      const outcome = await run({ op: 'write', path: pathOf(target), display: target.displayPath, content: data, options, basisMaxBytes: 0 }, signal)
       return { operation: outcome.operation, version: FsVersion(outcome.version) }
     },
     async editText(target, edit, expected, signal) {

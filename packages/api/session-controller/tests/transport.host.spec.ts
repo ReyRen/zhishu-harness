@@ -43,7 +43,9 @@ function event(type: string, seq: SessionSeq, data: unknown = {}): SessionEvent 
 
 /** A detached Session carrying `events` verbatim, including sequences a live append would reject. */
 function eventSession(header: SessionHeader, events: readonly SessionEvent[]): Session {
-  return SessionClass.fromData(new ArraySessionData({ header, inheritedEventCount: SessionLogOffset(0), events: [...events] }), { mode: 'restore' })
+  const ctx = new Context()
+  new MemorySessionDataService(ctx)
+  return SessionClass.fromData(new ArraySessionData({ header, inheritedEventCount: SessionLogOffset(0), events: [...events] }, ctx.sessionData), { mode: 'restore' })
 }
 
 function cold(
@@ -92,7 +94,7 @@ function controllers(
 
 async function setup(): Promise<{ ctx: Context; history: HistoryController; web: WebController }> {
   const ctx = new Context()
-  await ctx.plugin(SessionStore)
+  await ctx.use(SessionStore)
   await installSessionReadTestServices(ctx)
   await ctx.sessionProjections.register(subagentIdentityProjectionDefinition)
   return { ctx, ...controllers(ctx) }
@@ -128,10 +130,10 @@ describe('Session history and Web follow', () => {
 
   it('ends active followers when the owning Controller unloads', async () => {
     const ctx = new Context()
-    await ctx.plugin(SessionStore)
+    await ctx.use(SessionStore)
     await installSessionReadTestServices(ctx)
     let web!: WebController
-    const owner = ctx.plugin(Object.assign(
+    const owner = ctx.use(Object.assign(
       (inner: Context) => {
         web = controllers(inner).web
       },
@@ -226,8 +228,8 @@ describe('Session history and Web follow', () => {
 
   it('buffers creation while the opening observation is unresolved', async () => {
     const ctx = new Context()
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(MemorySessionDataService)
+    await ctx.use(SessionStore)
+    await ctx.use(MemorySessionDataService)
     const sessionId = brandString<SessionId>('created-during-observation')
     const header: SessionHeader = {
       version: SESSION_FORMAT_VERSION,
@@ -272,17 +274,17 @@ describe('Session history and Web follow', () => {
 
   it('bridges the unpublished end-seed boundary when a cold source attaches', async () => {
     const ctx = new Context()
-    await ctx.plugin(SessionStore)
+    await ctx.use(SessionStore)
     await installSessionReadTestServices(ctx)
     let web!: WebController
     let agentCtx!: Context
-    await ctx.plugin(Object.assign(
+    await ctx.use(Object.assign(
       (inner: Context) => {
         web = controllers(inner).web
       },
       { inject: ['sessions', 'sessionQuery'] },
     ))
-    await ctx.plugin(Object.assign(
+    await ctx.use(Object.assign(
       (inner: Context) => { agentCtx = createScope(inner, { name: 'agent' }).ctx },
       { inject: ['sessions'] },
     ))
@@ -378,7 +380,7 @@ describe('Session history and Web follow', () => {
 
   it('fails explicitly when a projected observation omits its baseline', async () => {
     const ctx = new Context()
-    await ctx.plugin(SessionStore)
+    await ctx.use(SessionStore)
     const sessionId = brandString<SessionId>('projectionless-follow')
     const meta: SessionHeader = {
       version: SESSION_FORMAT_VERSION,
@@ -411,7 +413,7 @@ describe('Session history and Web follow', () => {
 
   it('does not activate a prepared Session when the request omits activate', async () => {
     const ctx = new Context()
-    await ctx.plugin(SessionStore)
+    await ctx.use(SessionStore)
     const sessionId = brandString<SessionId>('passive-activation-default')
     const header: SessionHeader = {
       version: SESSION_FORMAT_VERSION, id: sessionId, createdAt: 1, cwd: '/workspace', isSeeded: false,
@@ -424,7 +426,7 @@ describe('Session history and Web follow', () => {
       inheritedEventCount: SessionLogOffset(0),
       events: [],
       cursor: -1,
-      projections: { asOfSeq: -1, values: {} },
+      projections: { asOfSeq: -1, values: {}, meta: {} },
       retain: () => source,
       [Symbol.dispose]: disposeSource,
     }
@@ -443,7 +445,7 @@ describe('Session history and Web follow', () => {
 
   it('starts activation for a consumer that stops after the opening snapshot', async () => {
     const ctx = new Context()
-    await ctx.plugin(SessionStore)
+    await ctx.use(SessionStore)
     const sessionId = brandString<SessionId>('activation-after-opening')
     const header: SessionHeader = {
       version: SESSION_FORMAT_VERSION, id: sessionId, createdAt: 1, cwd: '/workspace', isSeeded: false,
@@ -456,7 +458,7 @@ describe('Session history and Web follow', () => {
       inheritedEventCount: SessionLogOffset(0),
       events: [],
       cursor: -1,
-      projections: { asOfSeq: -1, values: {} },
+      projections: { asOfSeq: -1, values: {}, meta: {} },
       retain: vi.fn(),
       [Symbol.dispose]: () => { disposed.push('promotion') },
     }
@@ -479,7 +481,7 @@ describe('Session history and Web follow', () => {
 
   it('disposes a retained promotion when background activation rejects synchronously', async () => {
     const ctx = new Context()
-    await ctx.plugin(SessionStore)
+    await ctx.use(SessionStore)
     const sessionId = brandString<SessionId>('promotion-failure')
     const meta = { version: SESSION_FORMAT_VERSION, id: sessionId, createdAt: 1, cwd: '/workspace' }
     const disposePromotion = vi.fn()
@@ -750,7 +752,7 @@ describe('Session history and Web follow', () => {
 
   it('reports an unavailable descriptor when an observed child has no projection value', async () => {
     const ctx = new Context()
-    await ctx.plugin(SessionStore)
+    await ctx.use(SessionStore)
     const parentSessionId = brandString<SessionId>('missing-projection-parent')
     const childSessionId = brandString<SessionId>('missing-projection-child')
     const meta: SessionHeader = {
@@ -793,7 +795,7 @@ describe('Session history and Web follow', () => {
     const ordinary = await setup()
     const session = await createLiveSession(ordinary.ctx, { id: brandString<SessionId>('projected'), meta: { cwd: '/workspace' } })
     session.append('turn/start', { turn: 1 })
-    const ordinarySnapshot = vi.spyOn(ordinary.ctx.sessionProjections, 'snapshot')
+    const ordinarySnapshot = vi.spyOn(ordinary.ctx.sessionProjections, 'getProjections')
     const ordinaryPage = await ordinary.history.events({
       address: { kind: 'session', sessionId: session.id },
       throughSeq: 0,
@@ -811,7 +813,7 @@ describe('Session history and Web follow', () => {
     childSession.append('subagent/descriptor', snapshotSubagentDescriptor({
       mode: 'continuable', provider: 'test', label: 'child',
     }))
-    const childSnapshot = vi.spyOn(child.ctx.sessionProjections, 'snapshot')
+    const childSnapshot = vi.spyOn(child.ctx.sessionProjections, 'getProjections')
     const page = await child.history.events({
       address: {
         kind: 'subagent',

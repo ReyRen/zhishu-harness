@@ -85,6 +85,30 @@ async function startWeb() {
   assert.deepEqual(Object.keys(JSON.parse(memory.body)).sort(), ['dreamingIds', 'sessionIds'])
 }
 
+async function checkInstalledReaders() {
+  const page = (await webRequest('/')).body
+  for (const id of ['@zhishu/dsh-paper-reader/client', 'dsh-mind-workbench/client', 'dsh-visual-workflow/client']) {
+    assert.ok(page.includes(id), `Missing installed client: ${id}`)
+  }
+  const read = async path => {
+    const deadline = Date.now() + 30_000
+    let response = await webRequest(path)
+    while ([404, 405, 503].includes(response.status) && Date.now() < deadline) {
+      await delay(100, undefined, { signal: owner.signal })
+      response = await webRequest(path)
+    }
+    assert.equal(response.status, 200, path)
+    assert.equal((await webRequest(path, { extraHeaders: { cookie: '' } })).status, 401, path)
+    return JSON.parse(response.body)
+  }
+  const library = await read('/paper-reader/api/library')
+  assert.ok(Array.isArray(library.papers) && Array.isArray(library.topics))
+  const health = await read('/api/dsh-mind-workbench/health')
+  assert.equal(health.ok, true)
+  assert.ok(health.files > 0)
+  assert.equal((await read('/api/dsh-mind-workbench/session')).documentId, 'default')
+}
+
 try {
   await mkdir(env.DSH_DEFAULT_WORKSPACE)
   await startWeb()
@@ -98,8 +122,20 @@ try {
   const workbenches = await (await fetch('http://127.0.0.1:4874/workbenches.json')).json()
   assert.ok(workbenches.workbenches.length > 0)
   assert.equal(workbenches.workbenches.some(item => item.npm === 'deepseek-harness-daily'), false)
-  assert.equal(catalog.plugins.find(item => item.npm === 'dsh-visual-workflow')?.version, '1.4.0-zhishu.1')
-  assert.equal(catalog.plugins.find(item => item.npm === 'dsh-dify-migrator')?.version, '0.4.0-zhishu.1')
+  const releases = [...catalog.plugins, ...workbenches.workbenches]
+  const previousVersions = {
+    '@zhishu/dsh-paper-reader': '1.6.0',
+    'dsh-dify-migrator': '0.4.0-zhishu.1',
+    'dsh-visual-workflow': '1.3.0-zhishu.1',
+    'dsh-mind-workbench': '1.0.16-zhishu.1',
+  }
+  for (const [name, version] of Object.entries(previousVersions)) {
+    const metadata = await (await fetch(`${registry}/${encodeURIComponent(name)}`)).json()
+    assert.ok(metadata.versions[version]?.dist.integrity, `Missing previous release: ${name}@${version}`)
+    const latest = releases.find(item => item.npm === name)?.version
+    assert.notEqual(latest, version)
+    assert.equal(metadata['dist-tags'].latest, latest)
+  }
   const dependencyLock = JSON.parse(await readFile('/opt/dsh/market-registry/offline-dependencies.lock.json', 'utf8'))
   for (const item of dependencyLock.packages) {
     const metadata = await fetch(`${registry}/${encodeURIComponent(item.name)}`)
@@ -115,14 +151,26 @@ try {
   await writeFile(join(existing, 'package.json'), JSON.stringify({ private: true, dependencies: {
     '@huggingface/transformers': '4.3.0', '@types/node': '26.6.3', mysql2: '3.24.4', pg: '8.23.0',
   } }))
-  const runPnpm = args => promisify(execFile)('pnpm', [...args, '--registry', registry, '--ignore-scripts'], {
-    cwd: existing, env: { ...env, npm_config_store_dir: join(root, 'workflow-store'), PNPM_CONFIG_STORE_DIR: join(root, 'workflow-store') },
+  const runPnpm = (args, cwd = existing) => promisify(execFile)('pnpm', [...args, '--registry', registry, '--ignore-scripts'], {
+    cwd, env: cwd === existing
+      ? { ...env, npm_config_store_dir: join(root, 'workflow-store'), PNPM_CONFIG_STORE_DIR: join(root, 'workflow-store') }
+      : env,
     timeout: 180_000, maxBuffer: 2 * 1024 * 1024,
   })
   await runPnpm(['install'])
-  await runPnpm(['add', '--save-exact', 'dsh-mind-workbench@1.0.16-zhishu.1'])
+  await runPnpm(['add', '--save-exact', 'dsh-mind-workbench@1.0.16-zhishu.2'])
   const mind = JSON.parse(await readFile(join(existing, 'node_modules/dsh-mind-workbench/package.json'), 'utf8'))
-  assert.equal(mind.version, '1.0.16-zhishu.1')
+  assert.equal(mind.version, '1.0.16-zhishu.2')
+  // Reproduce an existing 0.2 profile on disk. The new Host must skip its old
+  // releases and accept the reviewed upgrades without any version exemptions.
+  const legacyHome = join(root, 'previous-user-home')
+  const legacyProfile = join(legacyHome, 'profiles/web')
+  const legacy = JSON.parse(await readFile(join(env.DSH_HOME, 'profiles/web/package.json'), 'utf8'))
+  legacy.dependencies = { ...legacy.dependencies, ...previousVersions }
+  legacy.dsh.profile.bundles.push(...Object.keys(previousVersions))
+  await mkdir(legacyProfile, { recursive: true })
+  await writeFile(join(legacyProfile, 'package.json'), JSON.stringify(legacy))
+  await runPnpm(['install'], legacyProfile)
   const guarded = join(root, 'unreviewed-build')
   await mkdir(guarded)
   await writeFile(join(guarded, 'package.json'), JSON.stringify({ private: true, dependencies: { sharp: '0.34.5' } }))
@@ -154,7 +202,7 @@ try {
   await writeFile(retained, 'retained across plugin upgrade and removal')
   for (const item of catalog.plugins) {
     const name = item.npm ?? item.name
-    const version = name === 'dsh-visual-workflow' ? '1.3.0-zhishu.1' : item.version
+    const version = item.version
     const body = JSON.stringify({ url: item.url, version })
     const extraHeaders = { origin: `http://${authority}`, 'content-type': 'application/json' }
     assert.equal((await webRequest('/dsh-market/install', { method: 'POST', body,
@@ -172,23 +220,11 @@ try {
       const metadata = await (await fetch(`${registry}/dsh-visual-workflow`)).json()
       assert.equal(metadata.versions['0.11.1-zhishu.1'].dist.integrity,
         'sha512-1bPdd2G97JEF6JSicWiCD5gveLU1Go9vYmhOUKRvGb+Zc3ESRglaDBhXfRXeKmvG08yzIXrZz0GxsPsBRWUOmg==')
-      const previous = await fetch(metadata.versions[version].dist.tarball)
+      assert.ok(metadata.versions['1.4.0-zhishu.1']?.dist.integrity)
+      const previous = await fetch(metadata.versions[previousVersions[name]].dist.tarball)
       assert.equal(previous.status, 200)
       assert.equal(createHash('sha256').update(Buffer.from(await previous.arrayBuffer())).digest('hex'),
         '20dd81725c020d7598407c1bb7dcdc9cd5326fba00444da46a471ca7173e7033')
-      const method = 'pluginManager/updateBundle'
-      const updated = await webRequest(`/api/${method}`, { method: 'POST', extraHeaders,
-        body: JSON.stringify({ type: 'client-request', rpcId: randomUUID(), method,
-          payload: { args: { name, version: item.version, options: { registry } } } }) })
-      const reply = JSON.parse(updated.body)
-      assert.equal(updated.status, 200, updated.body)
-      assert.equal(reply.result.ok, true, updated.body)
-      assert.equal(reply.result.value.step, 'install', updated.body)
-      assert.ok(['applied', 'restart-required'].includes(reply.result.value.result.application), updated.body)
-      assert.equal(reply.result.value.restore, undefined, updated.body)
-      const current = JSON.parse(await readFile(join(env.DSH_HOME, 'profiles/web/node_modules', name, 'package.json'), 'utf8'))
-      assert.equal(current.version, item.version)
-      assert.equal(await readFile(retained, 'utf8'), 'retained across plugin upgrade and removal')
     }
   }
   for (const endpoint of ['listFlowTemplates', 'listTemplates', 'models', 'presets', 'toolCombos']) {
@@ -254,6 +290,36 @@ try {
   }
   const restored = JSON.parse((await webRequest('/api/desktop-workbenches/state')).body)
   assert.deepEqual(restored.state.sessionBindings, ownership.sessionBindings)
+  await checkInstalledReaders()
+  await owner.close()
+  env.DSH_HOME = legacyHome
+  const marker = join(legacyHome, 'visual-workflow', 'offline-user-data.txt')
+  await mkdir(join(legacyHome, 'visual-workflow'), { recursive: true })
+  await writeFile(marker, 'retained across legacy upgrade')
+  await startWeb()
+  const legacyPage = (await webRequest('/')).body
+  for (const [name, previous] of Object.entries(previousVersions)) {
+    assert.equal(legacyPage.includes(`${name}/client`), false, `Incompatible bundle was loaded: ${name}`)
+    const version = releases.find(item => item.npm === name).version
+    const method = 'pluginManager/updateBundle'
+    const updated = await webRequest(`/api/${method}`, { method: 'POST',
+      extraHeaders: { origin: `http://${authority}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'client-request', rpcId: randomUUID(), method,
+        payload: { args: { name, version, options: { registry } } } }) })
+    const reply = JSON.parse(updated.body)
+    assert.equal(updated.status, 200, updated.body)
+    assert.equal(reply.result.ok, true, updated.body)
+    assert.equal(reply.result.value.from, previous, updated.body)
+    assert.equal(reply.result.value.step, 'install', updated.body)
+    assert.ok(['applied', 'restart-required'].includes(reply.result.value.result.application), updated.body)
+    assert.equal(reply.result.value.restore, undefined, updated.body)
+    const current = JSON.parse(await readFile(join(legacyProfile, 'node_modules', name, 'package.json'), 'utf8'))
+    assert.equal(current.version, version)
+  }
+  assert.equal(await readFile(marker, 'utf8'), 'retained across legacy upgrade')
+  await owner.close()
+  await startWeb()
+  await checkInstalledReaders()
   await owner.close()
   env.DSH_HOME = join(root, 'other-user-home')
   await startWeb()

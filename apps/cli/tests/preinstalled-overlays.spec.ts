@@ -2,7 +2,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
-import { createRuntimeResolution, loadProfileDirectory } from '@deepseek-ai/dsh-app-boot'
+import { createRuntimeResolution, evaluatePluginCompatibility, loadProfileDirectory } from '@deepseek-ai/dsh-app-boot'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished } from 'vitest'
@@ -49,6 +49,11 @@ describe('platform plugin distribution', () => {
     expect(publicCLI.entries.find(entry => entry.name === name)).toBeUndefined()
   })
 
+  it.each(['0.5.0-alpha.1', '1.0.0'])('keeps the preinstalled market available on DSH %s', (version) => {
+    const market = manifest(hostRequire.resolve('dshmarket/package.json'))
+    expect(evaluatePluginCompatibility(market, {}, version)).toBeUndefined()
+  })
+
   it.each([['dshmarket', '1.66.22'], ['meow-memory', '0.32.1'], ['@wxg-prc-cpg/dsh-weknora', '0.1.0']])(
     'ships %s through platform assemblies and shares the Host runtime', (name, version) => {
       expect(source.devDependencies[name]).toBe(version)
@@ -56,7 +61,9 @@ describe('platform plugin distribution', () => {
       expect(published.dependencies[name]).toBeUndefined()
       for (const resolveFrom of [cliRequire, hostRequire]) {
         const installed = resolveFrom.resolve(`${name}/package.json`)
-        expect(manifest(installed).version).toBe(version)
+        const pinned = manifest(installed)
+        expect(pinned.version).toBe(version)
+        expect(evaluatePluginCompatibility(pinned)).toBeUndefined()
         const pluginRequire = createRequire(installed)
         for (const peer of name === 'dshmarket'
           ? ['@deepseek-ai/cordis', '@deepseek-ai/schemastery', '@deepseek-ai/dsh-settings']

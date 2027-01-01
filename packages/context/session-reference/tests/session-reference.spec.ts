@@ -1,4 +1,4 @@
-import { prepareStoredSession, createLiveSession, createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { prepareStoredSession, createDetachedSession, createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
@@ -11,6 +11,7 @@ import type { Session as SessionInterface } from '@deepseek-ai/dsh-session'
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import type { ProjectionSnapshot } from '@deepseek-ai/dsh-session-projection'
 import SessionQueryEngine from '@deepseek-ai/dsh-session-query'
 import SessionTitleService from '@deepseek-ai/dsh-session-title'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -26,7 +27,7 @@ import { stringifyTagSafeJson } from '../src/serialization.ts'
 import { type SpillLocator, SpillStore, type SaveTextSpill, type SpillRef } from '@deepseek-ai/dsh-spill'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'test': { kind: 'test' } & ContextFormed
     'workspace': { kind: 'workspace' } & ContextFormed
@@ -52,23 +53,23 @@ class TestSessionQueryEngine extends SessionQueryEngine {
 
 async function harness(config: Config = {}): Promise<Context> {
   const ctx = new Context()
-  await ctx.plugin(SessionStore)
+  await ctx.use(SessionStore)
   // The live registry and the title unit it hosts: discovery labels an
   // attached session from its projection cut, never from its log.
-  await ctx.plugin(PersistedSessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(AgentRegistry)
+  await ctx.use(PersistedSessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(AgentRegistry)
   // Shipped base values: this suite only needs the unit the service registers.
-  await ctx.plugin(SessionTitleService, { fallbackMaxWords: 5, fallbackMaxBytes: 40, maxTitleBytes: 80 })
-  await ctx.plugin(TestSessionQueryEngine)
-  await ctx.plugin(SessionReferenceResolver, config)
+  await ctx.use(SessionTitleService, { fallbackMaxWords: 5, fallbackMaxBytes: 40, maxTitleBytes: 80 })
+  await ctx.use(TestSessionQueryEngine)
+  await ctx.use(SessionReferenceResolver, config)
   return ctx
 }
 
 /**
- * Stand in for the projection cache with a fixed checkpoint table: the
- * resolver reads `cachedSnapshot` alone, and the point under test is which
- * sessions still reach a log fold.
+ * Stand in for the stored projection rows with a fixed table: the resolver's
+ * zero-I/O read (`sessionProjections.getProjectionsFromCache`) serves it, and
+ * the point under test is which sessions still reach a log fold.
  */
 function withProjectionCache(
   ctx: Context,
@@ -81,15 +82,12 @@ function withProjectionCache(
     } | null
   }>,
 ): void {
-  ctx.provide('sessionProjectionCache', {
-    cachedSnapshot: (meta: { id: SessionId }) => {
-      const row = rows[meta.id]
-      if (!(meta.id in rows)) return undefined
-      return {
-        asOfSeq: SessionSeq(0),
-        values: row !== null && typeof row === 'object' ? row : { title: row },
-      }
-    },
+  vi.spyOn(ctx.sessionProjections, 'getProjectionsFromCache').mockImplementation((meta): ProjectionSnapshot | undefined => {
+    const row = rows[meta.id]
+    if (!(meta.id in rows)) return undefined
+    // The table's rows are the test's own partial shapes; the read serves them as the stored values.
+    const values = (row !== null && typeof row === 'object' ? row : { title: row }) as ProjectionSnapshot['values']
+    return { asOfSeq: SessionSeq(0), values, meta: {} }
   })
 }
 
@@ -295,6 +293,13 @@ describe('session reference URI and inline mentions', () => {
     })
   })
 
+  it('encodes ids as unpadded base64url JSON for every padding length and both URL-safe symbols', () => {
+    expect(['a', 'ab', 'abc', '~~~', '???', '会话'].map(id => encodeSessionReferenceUri(brandString<SessionId>(id)))).toEqual([
+      'dsh-session:ImEi', 'dsh-session:ImFiIg', 'dsh-session:ImFiYyI', 'dsh-session:In5-fiI', 'dsh-session:Ij8_PyI',
+      'dsh-session:IuS8muivnSI',
+    ])
+  })
+
   it('rejects malformed explicit references and base64url-shaped bare candidates', () => {
     expect(() => decodeSessionReferenceUri('https://example.test')).toThrow(expectCode('SESSION_REFERENCE_INVALID_REFERENCE'))
     expect(() => parseSessionReferenceText('see dsh-session:IiJ')).toThrow(expectCode('SESSION_REFERENCE_INVALID_REFERENCE'))
@@ -329,7 +334,7 @@ describe('session reference spill outcomes', () => {
   it('leaves intact references unchanged without saving', async () => {
     const ctx = await harness()
     try {
-      await ctx.plugin(RecordingSpill)
+      await ctx.use(RecordingSpill)
       const save = vi.spyOn(ctx.spillStore, 'saveText')
       const target = await createLiveSession(ctx, { id: brandString<SessionId>('target') })
       const source = await createLiveSession(ctx, { id: brandString<SessionId>('source') })
@@ -349,7 +354,7 @@ describe('session reference spill outcomes', () => {
   ] as const)('saves the full captured transcript for %s', async (_name, texts, budget) => {
     const ctx = await harness({ maxReferenceBytes: budget })
     try {
-      await ctx.plugin(RecordingSpill)
+      await ctx.use(RecordingSpill)
       const target = await createLiveSession(ctx, { id: brandString<SessionId>('target') })
       const source = await createLiveSession(ctx, { id: brandString<SessionId>('source') })
       for (const text of texts) appendText(source, text)
@@ -389,7 +394,7 @@ describe('session reference spill outcomes', () => {
   it('keeps per-reference locators distinct and durable beside an intact reference', async () => {
     const ctx = await harness({ maxReferenceBytes: 180 })
     try {
-      await ctx.plugin(RecordingSpill)
+      await ctx.use(RecordingSpill)
       const target = await createLiveSession(ctx, { id: brandString<SessionId>('target') })
       const sources: SessionInterface[] = []
       for (const id of ['one', 'two', 'three']) {
@@ -417,9 +422,7 @@ describe('session reference spill outcomes', () => {
       const context = result.additionalContext!
       target.append('user/message', context, { surfaceOp: 'append' })
       for (const detach of detachSources) detach()
-      const replayCtx = ctx.isolate('sessionData')
-      await replayCtx.plugin(MemorySessionDataService)
-      const replayed = (await createUnpublishedSession(replayCtx, { id: brandString<SessionId>('replayed'), seed: target.snapshotEvents() })).deriveMessages()
+      const replayed = (await createDetachedSession(ctx, { id: brandString<SessionId>('replayed'), seed: target.snapshotEvents() })).deriveMessages()
       expect(replayed).toEqual(target.deriveMessages())
       expect(JSON.stringify(replayed)).toContain('memory:session-reference-1.txt')
       expect(JSON.stringify(replayed)).toContain('memory:session-reference-3.txt')
@@ -430,7 +433,7 @@ describe('session reference spill outcomes', () => {
   it('spills only the captured projection even when the source changes during saving', async () => {
     const ctx = await harness({ maxReferenceBytes: 240 })
     try {
-      await ctx.plugin(RecordingSpill)
+      await ctx.use(RecordingSpill)
       const target = await createLiveSession(ctx, { id: brandString<SessionId>('target') })
       const source = await createLiveSession(ctx, { id: brandString<SessionId>('source') })
       appendConversation(source)
@@ -456,7 +459,7 @@ describe('session reference spill outcomes', () => {
     const ctx = await harness({ maxReferenceBytes: 180 })
     try {
       if (mode === 'failure') {
-        await ctx.plugin(RecordingSpill)
+        await ctx.use(RecordingSpill)
         vi.spyOn(ctx.spillStore, 'saveText').mockRejectedValue(new Error('disk full'))
       }
       const target = await createLiveSession(ctx, { id: brandString<SessionId>('target') })
@@ -477,7 +480,7 @@ describe('session reference spill outcomes', () => {
     const finish = Promise.withResolvers<undefined>()
     const settled = Promise.withResolvers<undefined>()
     try {
-      await ctx.plugin(RecordingSpill)
+      await ctx.use(RecordingSpill)
       const target = await createLiveSession(ctx, { id: brandString<SessionId>('target') })
       const source = await createLiveSession(ctx, { id: brandString<SessionId>('source') })
       appendText(source, 'large'.repeat(500))
@@ -513,15 +516,15 @@ describe('model-relative reference budgets', () => {
   async function setup(config: Config = {}) {
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(PersistedSessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(TestSessionQueryEngine)
-    const resolverFiber = ctx.plugin(SessionReferenceResolver, config)
+    await ctx.use(SessionStore)
+    await ctx.use(PersistedSessionDataService)
+    await ctx.use(SessionProjectionRegistry)
+    await ctx.use(TestSessionQueryEngine)
+    const resolverFiber = ctx.use(SessionReferenceResolver, config)
     await resolverFiber
-    const llmFiber = ctx.plugin(LlmRuntime)
+    const llmFiber = ctx.use(LlmRuntime)
     await llmFiber
-    await ctx.plugin(SystemPrompt)
+    await ctx.use(SystemPrompt)
     const resolve = vi.spyOn(ctx.llm, 'resolveModelInfo').mockImplementation(async (provider, model) => ({
       provider, id: model, name: model, context: { contextWindow: 200_001 },
     }))
@@ -736,6 +739,16 @@ describe('session reference discovery and preparation', () => {
     readTitles.mockRestore()
   })
 
+  it('fails candidate listing with the thrown value of a live label unit stopped by a failed transition', async () => {
+    const ctx = await harness()
+    const target = await createLiveSession(ctx, { id: brandString<SessionId>('target'), meta: { cwd: '/same' } })
+    await createLiveSession(ctx, { id: brandString<SessionId>('live'), meta: { cwd: '/same' } })
+    const failure = new Error('label unit stopped')
+    vi.spyOn(ctx.sessionProjections, 'getProjections').mockReturnValue({ asOfSeq: -1, values: {}, meta: {}, error: failure })
+    await expect(ctx.sessionReferenceResolver.listCandidates(fakeAgent(target))).rejects.toBe(failure)
+    vi.restoreAllMocks()
+  })
+
   it('labels a cold session from its checkpoint and reads no log', async () => {
     const ctx = await harness()
     const target = await createLiveSession(ctx, { id: brandString<SessionId>('target'), meta: { cwd: '/same' } })
@@ -845,11 +858,11 @@ describe('session reference discovery and preparation', () => {
 
   it('labels every session by id when no title projection is registered', async () => {
     const ctx = new Context()
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(PersistedSessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(TestSessionQueryEngine)
-    await ctx.plugin(SessionReferenceResolver)
+    await ctx.use(SessionStore)
+    await ctx.use(PersistedSessionDataService)
+    await ctx.use(SessionProjectionRegistry)
+    await ctx.use(TestSessionQueryEngine)
+    await ctx.use(SessionReferenceResolver)
     const target = await createLiveSession(ctx, { id: brandString<SessionId>('target'), meta: { cwd: '/same' } })
     const other = await createLiveSession(ctx, { id: brandString<SessionId>('other'), meta: { cwd: '/same' } })
     other.append('session/title', { title: 'Unreadable', messageSeqs: [], source: { kind: 'fallback' } })
@@ -1346,33 +1359,31 @@ describe('session reference discovery and preparation', () => {
     expect(JSON.stringify(before)).toContain('durable referenced fact')
     expect(JSON.stringify(before)).toContain('use @source')
     expect(JSON.stringify(before)).not.toContain('later source mutation')
-    const replayCtx = ctx.isolate('sessionData')
-    await replayCtx.plugin(MemorySessionDataService)
-    expect((await createUnpublishedSession(replayCtx, { id: brandString<SessionId>('replayed-target'), seed: target.snapshotEvents() })).deriveMessages()).toEqual(before)
+    expect((await createDetachedSession(ctx, { id: brandString<SessionId>('replayed-target'), seed: target.snapshotEvents() })).deriveMessages()).toEqual(before)
   })
 
   it('rejects direct invalid configuration before service publication', async () => {
     const ctx = new Context()
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(PersistedSessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(TestSessionQueryEngine)
+    await ctx.use(SessionStore)
+    await ctx.use(PersistedSessionDataService)
+    await ctx.use(SessionProjectionRegistry)
+    await ctx.use(TestSessionQueryEngine)
     expect(() => new SessionReferenceResolver(ctx, { maxReferences: 0 }))
       .toThrow(expectCode('SESSION_REFERENCE_INVALID_CONFIG'))
 
     const oversizedCtx = new Context()
-    await oversizedCtx.plugin(SessionStore)
-    await oversizedCtx.plugin(PersistedSessionDataService)
-    await oversizedCtx.plugin(SessionProjectionRegistry)
-    await oversizedCtx.plugin(TestSessionQueryEngine)
+    await oversizedCtx.use(SessionStore)
+    await oversizedCtx.use(PersistedSessionDataService)
+    await oversizedCtx.use(SessionProjectionRegistry)
+    await oversizedCtx.use(TestSessionQueryEngine)
     expect(() => new SessionReferenceResolver(oversizedCtx, { maxReferences: 4 }))
       .toThrow(expectCode('SESSION_REFERENCE_INVALID_CONFIG'))
 
     const defaultCtx = new Context()
-    await defaultCtx.plugin(SessionStore)
-    await defaultCtx.plugin(PersistedSessionDataService)
-    await defaultCtx.plugin(SessionProjectionRegistry)
-    await defaultCtx.plugin(TestSessionQueryEngine)
+    await defaultCtx.use(SessionStore)
+    await defaultCtx.use(PersistedSessionDataService)
+    await defaultCtx.use(SessionProjectionRegistry)
+    await defaultCtx.use(TestSessionQueryEngine)
     expect(() => new SessionReferenceResolver(defaultCtx)).not.toThrow()
   })
 })

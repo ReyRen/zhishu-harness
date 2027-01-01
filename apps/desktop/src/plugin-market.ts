@@ -191,10 +191,9 @@ async function runPackagedPluginMarket(root: string, userData: string, node: str
   const storage = join(state, 'storage')
   const tarballs = join(root, 'tarballs')
   const workbenches = join(root, 'workbenches.json')
-  const packages = uniquePackages([
+  const packages = marketStoragePackages(tarballMarketPackages(tarballs), [
     ...pluginMarketPackages(join(root, 'plugins.json')),
     ...existsSync(workbenches) ? workbenchMarketPackages(workbenches) : [],
-    ...tarballMarketPackages(tarballs),
   ])
   seedPluginMarketStorage(storage, tarballs, packages)
   const htpasswd = join(state, 'htpasswd')
@@ -241,16 +240,23 @@ async function runPackagedPluginMarket(root: string, userData: string, node: str
   }
 }
 
-function uniquePackages(packages: readonly PluginMarketPackage[]): PluginMarketPackage[] {
-  const seen = new Set<string>()
-  const unique: PluginMarketPackage[] = []
-  for (const item of packages) {
+/**
+ * Keep all archived versions and write catalog pins last so they own the registry's latest tag.
+ * @param archives - Packages from tarballs, including any original registry metadata.
+ * @param catalog - Versions offered by the plugin and workbench catalogs.
+ * @returns One entry per version in seeding order.
+ */
+export function marketStoragePackages(
+  archives: readonly PluginMarketPackage[], catalog: readonly PluginMarketPackage[],
+): PluginMarketPackage[] {
+  const packages = new Map(archives.map(item => [`${item.name}@${item.version}`, item]))
+  for (const item of catalog) {
     const key = `${item.name}@${item.version}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    unique.push(item)
+    const archived = packages.get(key)
+    packages.delete(key)
+    packages.set(key, archived ?? item)
   }
-  return unique
+  return [...packages.values()]
 }
 
 function verdaccioConfig(storage: string, htpasswd: string): string {

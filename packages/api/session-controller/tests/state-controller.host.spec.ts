@@ -47,7 +47,7 @@ afterEach(async () => {
 async function fixture() {
   const ctx = new Context()
   roots.push(ctx)
-  await ctx.plugin(SessionStore)
+  await ctx.use(SessionStore)
   await installSessionReadTestServices(ctx)
   const session = await createLiveSession(ctx, { id: brandString<SessionId>('state-target'), meta: { cwd: '/state-test' } })
   let agent: Agent | undefined
@@ -119,7 +119,7 @@ describe('StateController', () => {
       inheritedEventCount: SessionLogOffset(0),
       events: [],
       cursor: -1,
-      projections: { asOfSeq: -1, values: {} },
+      projections: { asOfSeq: -1, values: {}, meta: {} },
       retain: () => observation,
       [Symbol.dispose]: () => {},
     }

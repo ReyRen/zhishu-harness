@@ -8,6 +8,10 @@
 
 ## 现在有什么
 
+针对 DSH `0.4.1-alpha.1`，市场分别提供论文伴读、Dify Migrator、可视化工作流和思维导图工作台的新版本。[打包脚本](prepare-reviewed-plugins.mjs)锁定已核对的宿主版本。论文伴读使用当前的布局、工作区和侧栏插件，思维导图接入智枢工作台扩展，可视化工作流依赖的 Dify Migrator 与市场版本一致。
+
+已有 profile 的锁文件仍可解析旧包，包括工作流 `1.4.0-zhishu.1`。宿主启动时会跳过不兼容的版本。请在插件管理器中逐个更新已安装的插件，按提示重启。打包流程不会添加版本豁免，宿主再次升级时需要重新核对兼容性。
+
 思维导图适配版由 `prepare-mind-workbench.mjs` 根据哈希锁定的上游归档和 `patches/` 中的已审查补丁构建。仓库启动、容器准备和 Desktop 打包生成同一个独立版本，生成的归档不提交。画布保存会保留待保存的编辑、跳过内容未变的文档，并排除过期轮询造成的外部更新误报；真正的新写入仍须由用户明确重新载入画布。
 
 Visual Workflow 由 [`prepare-visual-workflow.mjs`](prepare-visual-workflow.mjs) 根据锁定的已编译源码归档生成。已发布的插件通过兼容方法，把 GUI 和文件路由鉴权交给 Host 当前的 Connection。容器和 Desktop 打包阶段准备完整依赖及 `bge-small-zh-v1.5` 量化模型，并校验每个模型文件的 SHA-256。用户从「设置 → 插件市场」安装到自己的 profile。工作流数据保存在 `DSH_HOME/visual-workflow`，卸载插件会保留数据。私有源保留逐字节一致的 `0.11.1-zhishu.1`、`1.1.1-zhishu.1` 和 `1.3.0-zhishu.1` 归档，供已有 profile 校验锁文件。
@@ -19,13 +23,13 @@ Visual Workflow 由 [`prepare-visual-workflow.mjs`](prepare-visual-workflow.mjs)
 | 包 | 版本 | 来源 |
 | --- | --- | --- |
 | `open-sea-skin` | 1.2.6 | 社区 npm，tarball 在 `tarballs/` |
-| `@zhishu/dsh-paper-reader` | 1.6.0 | 插件「论文伴读」，基于上游 v1.6.0 的智枢二次打包 |
+| `@zhishu/dsh-paper-reader` | 1.6.1-zhishu.1 | 插件「论文伴读」，基于上游 v1.6.0 的智枢二次打包 |
 | `pdfjs-dist` | 6.3.289 | `dsh-paper-reader` 的运行时依赖 |
 | `@typesafe-ai/sdk` | 0.6.0 | `dsh-paper-reader` 的运行时依赖 |
 | `undici` | 8.10.2 | `dsh-paper-reader` 的运行时依赖 |
-| `dsh-visual-workflow` | 1.4.0-zhishu.1 | 插件「可视化工作流」，基于[上游 1.4.0](https://github.com/etoilestar/dsh-Visual-Workflow/commit/3d350053e4b6ecf5282a6c74e6ac48765b39038c) |
-| `dsh-dify-migrator` | 0.4.0-zhishu.1 | 独立安装的转换器插件，基于[上游 0.4.0](https://github.com/etoilestar/dsh-dify-migrator/commit/6d8223001e359ee22fb6d4784039352ade67b8ec) |
-| `dsh-mind-workbench` | 1.0.16-zhishu.1 | 工作台「DSH 思维导图工作台」，基于上游 1.0.15 的智枢适配版 |
+| `dsh-visual-workflow` | 1.4.0-zhishu.2 | 插件「可视化工作流」，基于[上游 1.4.0](https://github.com/etoilestar/dsh-Visual-Workflow/commit/3d350053e4b6ecf5282a6c74e6ac48765b39038c) |
+| `dsh-dify-migrator` | 0.4.0-zhishu.2 | 独立安装的转换器插件，基于[上游 0.4.0](https://github.com/etoilestar/dsh-dify-migrator/commit/6d8223001e359ee22fb6d4784039352ade67b8ec) |
+| `dsh-mind-workbench` | 1.0.16-zhishu.2 | 工作台「DSH 思维导图工作台」，基于上游 1.0.15 的智枢适配版 |
 | `dsh-xiaohongshu-note-workbench` | 0.1.1 | 工作台「小红书笔记创作」，按公网目录指定的 GitHub commit 打包 |
 | `dsh-bianqu-workbench` | 0.1.1 | 工作台「编曲工作台」，按公网目录指定的 GitHub commit 打包 |
 | `@deepseek-ai/schemastery` | 3.18.2 | 多个工作台的运行时依赖 |

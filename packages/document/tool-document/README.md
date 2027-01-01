@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-After an Office skill loads, the model gains three tools. `document_render` returns document pages, slides, or worksheet areas as images for layout inspection, without temporary image files or a separate image read. `document_convert` produces a document in another format; `document_recalculate` refreshes workbook formulas. Both return a temporary file to copy to its destination with the shell. The tools do not modify inputs or write workspace files, and work in standard and PTC modes alike.
+After an Office skill loads, the model gains three tools. `document_render` returns document pages, slides, or worksheet areas as images for layout inspection, without temporary image files or a separate image read. `document_convert` produces a document in another format; `document_recalculate` refreshes workbook formulas. Both return a temporary file to copy to its destination with the shell. The tools do not modify inputs or write workspace files, and work in Agent Mode and Legacy mode alike.
 
 ## Table of Contents
 
@@ -80,7 +80,6 @@ Native request headers retain Office declarations across resume and fork, includ
 ## Further Exploration
 
 - [Office kit](../office-kit/README.md) — conversion queue, limits, and Kit location.
-- [Office tool decision](../../../.agents/notes/implemented/architecture/2026-10-31-native-office-tool.md) — why Office operations run through the Host.
 - [Tool authoring reference](../../../docs/cookbook/adding-a-tool.md) — execution and presentation contracts.
 
 <a id="model-experience"></a>

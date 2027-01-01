@@ -3,8 +3,7 @@
   - navigation:
     - button "General"
     - button "Models"
-    - button "Plugins"
-    - button "Agent presets"
+    - button "Session modes"
   - button "Open configuration file"
   - button "Close"
   - heading "General" [level=2]
@@ -31,7 +30,7 @@
     - button "On completion"
     - text: Replies After Collapse Choose which assistant replies stay visible when work details collapse
     - button "All replies"
-    - text: Show coding view Shows trajectory, code diffs, and all Agent presets
+    - text: Show coding view Shows trajectory and code diffs
     - switch "Show coding view" [checked]
     - text: Performance & usage Choose how much performance and usage information to show
     - button "Detailed"
@@ -46,6 +45,8 @@
     - heading "Data management" [level=3]
     - text: Upload session log when using the official model API Help improve DeepSeek models and products.
     - switch "Upload session log when using the official model API"
+    - text: Import DeepSeek chats Import your chats from your DeepSeek account or from a ZIP export of the DeepSeek website, and continue them in DeepSeek Harness.
+    - button "Import"
   - region "Version and updates":
     - heading "Version and updates" [level=3]
     - text: "Current version: {{version}}"

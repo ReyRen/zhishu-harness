@@ -31,18 +31,18 @@ async function setup(lastProcessEvent: () => RuntimeProcessEvent | undefined = (
   const root = await mkdtemp(join(tmpdir(), 'dsh-sdk-disposal-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const ctx = new Context()
-  await ctx.plugin(LlmRuntime)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(PersistedSessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  const systemPrompt = await ctx.plugin(SystemPrompt, {})
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
-  await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.use(LlmRuntime)
+  await ctx.use(SessionStore)
+  await ctx.use(PersistedSessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  const systemPrompt = await ctx.use(SystemPrompt, {})
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
+  await ctx.use(AgentRegistry)
+  await ctx.use(AgentLoop, {})
   await mountWorkingDirectoryFixture(ctx)
-  await ctx.plugin(SubagentRuntime)
-  await ctx.plugin(JsonlSessionPersistence, { root })
+  await ctx.use(SubagentRuntime)
+  await ctx.use(JsonlSessionPersistence, { root })
   ctx.llm.registerAdapter(['mock'], new MockAdapter(Array.from({ length: 5 }, () => textResponse('answer'))))
   const server = new HarnessSdkJsonRpcServer(ctx, {
     request: () => Promise.reject(new Error('the server must not request the client')),
@@ -94,7 +94,7 @@ describe('SDK liveness failure context', () => {
     })
     ctx.subagents.registerProvider({
       name: 'local-test', capabilities: NO_START_CAPABILITIES, inheritsParentContext: false,
-      prepareContinuable: () => Promise.resolve({}),
+      continuable: true,
     })
     await ctx.subagents.startActivation({
       provider: 'local-test', label: 'running child', delivery: 'caller', signal: new AbortController().signal,

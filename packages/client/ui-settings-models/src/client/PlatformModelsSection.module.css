@@ -41,17 +41,13 @@
 .form { display: flex; flex-direction: column; gap: 12px; }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; border: 0; margin: 0; padding: 0; min-width: 0; }
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 13px; line-height: 20px; }
-.field select, .json { box-sizing: border-box; width: 100%; border: 0.5px solid var(--dsw-alias-settings-card-stroke); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-settings-card-fill); color: var(--dsw-alias-label-primary); font: inherit; padding: 8px 10px; }
-.field select { min-height: 36px; appearance: none; padding-right: 32px; }
-.select { display: block; position: relative; min-width: 0; }
-.chevron { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--dsw-alias-label-tertiary); }
-.field select:disabled { opacity: 0.6; }
+.fields .field select { min-height: 36px; max-width: none; }
 .wide { grid-column: 1 / -1; }
 .check { display: flex; gap: 8px; align-items: center; margin: 0; font-size: 13px; line-height: 20px; }
 .check input { flex: none; accent-color: var(--dsw-alias-label-primary); }
 .advanced summary { cursor: pointer; padding: 4px 0; font-size: 13px; }
 .advanced > div { margin-top: 12px; }
-.json { resize: vertical; min-height: 80px; font-family: var(--ds-font-family-code); }
+.json { box-sizing: border-box; width: 100%; border: 0.5px solid var(--dsw-alias-settings-card-stroke); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-settings-card-fill); color: var(--dsw-alias-label-primary); font: inherit; padding: 8px 10px; resize: vertical; min-height: 80px; font-family: var(--ds-font-family-code); }
 .feedback { min-height: 20px; }
 .skeletons { grid-column: 1 / -1; display: grid; gap: 12px; }
 .skeleton { height: 100px; background: var(--dsw-alias-settings-card-fill); border-radius: var(--dsw-radius-xl); }

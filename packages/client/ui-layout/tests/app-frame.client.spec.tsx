@@ -252,6 +252,30 @@ describe('AppFrame', () => {
     expect(getByTestId('rightbar-content')).toBeTruthy()
   })
 
+  it('publishes Windows menu clearance only during collapse and sidebar width only to the right column', () => {
+    const root = document.documentElement
+    root.setAttribute('data-windows-titlebar', '')
+    try {
+      const { frame, instance, unmount } = mountFrame()
+      const right = frame.querySelector<HTMLElement>('[data-rightbar-col]')!
+      const width = '--dsh-windows-sidebar-width'
+      const collapsed = () => root.hasAttribute('data-windows-sidebar-collapsed')
+      expect(frame.style.getPropertyValue(width)).toBe('')
+      expect(right.style.getPropertyValue(width)).toBe('280px')
+      expect(collapsed()).toBe(false)
+      act(() => { instance.actions.toggleSidebar() })
+      expect(right.style.getPropertyValue(width)).toBe('0px')
+      expect(collapsed()).toBe(true)
+      act(() => { instance.actions.toggleSidebar() })
+      expect(collapsed()).toBe(false)
+      act(() => { instance.actions.toggleSidebar() })
+      unmount()
+      expect(collapsed()).toBe(false)
+    } finally {
+      root.removeAttribute('data-windows-titlebar')
+    }
+  })
+
   it.each([1920, 390])('keeps Windows caption controls mounted at %ipx with a zero-width collapsed column', (width) => {
     document.documentElement.setAttribute('data-windows-titlebar', '')
     try {
@@ -462,6 +486,37 @@ describe('AppFrame right panel presentation', () => {
     expect(frame.dataset.rightbarInstant).toBeUndefined()
   })
 
+  it('marks an instant report, including the narrow sidebar collapse it causes, and unmarks the next ordinary report', () => {
+    const { frame, instance } = mountFrame()
+    resize(1000)
+    act(() => { instance.actions.toggleSidebar() })
+    expect(tracks(frame)).toEqual([280, 0])
+    act(() => { instance.actions.openRightbar(true, false, true) })
+    expect(tracks(frame)).toEqual([56, 450])
+    expect(frame.dataset.sidebarCollapsed).toBe('true')
+    expect(frame.dataset.rightbarInstant).toBe('true')
+    act(() => { instance.actions.closeRightbar(true) })
+    expect(tracks(frame)).toEqual([56, 0])
+    expect(frame.dataset.rightbarInstant).toBe('true')
+    act(() => { instance.actions.openRightbar(true, false) })
+    expect(frame.dataset.rightbarInstant).toBeUndefined()
+  })
+
+  it('grants no track to an instant report whose panel does not fit, through the occupant\'s close that follows', () => {
+    const { frame, instance, rightOwner } = mountFrame()
+    act(() => { instance.actions.setSidebar(420) })
+    // 1100 - 420 leaves 280px beside the centre's protected 400px: less than the panel's 300px floor.
+    resize(1100)
+    expect(rightOwner()).toMatchObject({ width: 0, canShow: false })
+    act(() => { instance.actions.openRightbar(true, false, true) })
+    expect(tracks(frame)).toEqual([420, 0])
+    expect(rightOwner()).toMatchObject({ width: 0, canShow: false })
+    expect(frame.querySelector('[data-side="rightbar"]')).toBeNull()
+    // The occupant closes a panel that cannot show; no column moved, so nothing eases.
+    act(() => { instance.actions.closeRightbar() })
+    expect(tracks(frame)).toEqual([420, 0])
+  })
+
   it.each(['setSidebar', 'toggleSidebar', 'setRightbar', 'viewport', 'open'] as const)('reenables normal transitions after %s', (action) => {
     const { frame, instance } = mountFrame()
     act(() => { instance.actions.openRightbar(true, true); instance.actions.closeRightbar() })
@@ -655,6 +710,23 @@ describe('AppFrame pointer resizing', () => {
     expect(rightOwner().width).toBe(410)
     expect(tracks(frame)[1]).toBe(410)
     expect(handle.style.left).toBe('690px')
+  })
+
+  it('keeps a conceded right preference on a press without travel', () => {
+    const { frame, instance, rightOwner } = mountFrame()
+    act(() => { instance.actions.openRightbar(true, false) })
+    resize(1100)
+    const handle = handleFor(frame, 'rightbar')
+    pointer(handle, 'pointerdown', 680)
+    pointer(handle, 'pointermove', 680)
+    act(flushFrames)
+    pointer(handle, 'pointerup', 680)
+    expect(instance.getSnapshot().layoutInfo.rightbar).toBe(864)
+    expect(rightOwner().width).toBe(420)
+    pointer(handle, 'pointerdown', 680)
+    pointer(handle, 'pointermove', 700)
+    pointer(handle, 'pointerup', 680)
+    expect(instance.getSnapshot().layoutInfo.rightbar).toBe(420)
   })
 
   it('widens to the 70% limit and shrinks to 300px through pointer input', () => {

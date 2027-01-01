@@ -15,7 +15,7 @@ import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CommandId } from '@deepseek-ai/dsh-commands/types'
 import PlanModeController from '@deepseek-ai/dsh-plan-mode'
-import { createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { checkpointRowsOf, createLiveSession, registerTestAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
 
 interface Bench {
   ctx: Context
@@ -25,21 +25,21 @@ interface Bench {
 
 async function harness(withPlanMode: boolean): Promise<Bench> {
   const ctx = new Context()
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(PersistedSessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SystemPrompt, { personaPrefix: '' })
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
-  await ctx.plugin(UserQuestionService)
-  await ctx.plugin(AgentRegistry)
-  if (withPlanMode) await ctx.plugin(PlanModeController, { section: 'plan policy' })
+  await ctx.use(SessionStore)
+  await ctx.use(PersistedSessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SystemPrompt, { personaPrefix: '' })
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
+  await ctx.use(UserQuestionService)
+  await ctx.use(AgentRegistry)
+  if (withPlanMode) await ctx.use(PlanModeController, { section: 'plan policy' })
   const session = await createLiveSession(ctx, { id: brandString<SessionId>('plan-projection-harness') })
-  await ctx.agents.register({ id: session.id, session, status: 'idle', ctx } as Agent)
+  await registerTestAgent(ctx, { id: session.id, session, status: 'idle', ctx } as Agent)
   return {
     ctx,
     session,
-    values: () => ctx.sessionProjections.snapshot(session).values,
+    values: () => ctx.sessionProjections.getProjections(session).values,
   }
 }
 
@@ -122,13 +122,13 @@ describe('plan projection unit', () => {
 
   it('records that plan mode was entered and keeps the record after leaving', async () => {
     const bench = await harness(true)
-    expect(bench.ctx.sessionProjections.checkpoint(bench.session).plan?.val).toMatchObject({ entered: false })
+    expect(checkpointRowsOf(bench.ctx, bench.session).plan?.val).toMatchObject({ entered: false })
     commitPlanMode(bench.session, false, 0)
-    expect(bench.ctx.sessionProjections.checkpoint(bench.session).plan?.val).toMatchObject({ entered: false })
+    expect(checkpointRowsOf(bench.ctx, bench.session).plan?.val).toMatchObject({ entered: false })
     commitPlanMode(bench.session, true, 1)
-    expect(bench.ctx.sessionProjections.checkpoint(bench.session).plan?.val).toMatchObject({ active: true, entered: true })
+    expect(checkpointRowsOf(bench.ctx, bench.session).plan?.val).toMatchObject({ active: true, entered: true })
     commitPlanMode(bench.session, false, 2)
-    expect(bench.ctx.sessionProjections.checkpoint(bench.session).plan?.val).toMatchObject({ active: false, entered: true })
+    expect(checkpointRowsOf(bench.ctx, bench.session).plan?.val).toMatchObject({ active: false, entered: true })
   })
 
   it('has no plan key when plan-mode is not composed', async () => {
@@ -138,7 +138,7 @@ describe('plan projection unit', () => {
 
   it('drops the key when the plan-mode fiber unloads (HMR safety)', async () => {
     const bench = await harness(false)
-    const fiber = await bench.ctx.plugin(PlanModeController, { section: 'plan policy' })
+    const fiber = await bench.ctx.use(PlanModeController, { section: 'plan policy' })
     expect(bench.values().plan).toEqual({ active: false, pending: false })
     await fiber.dispose()
     expect('plan' in bench.values()).toBe(false)

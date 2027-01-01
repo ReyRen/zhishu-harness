@@ -38,7 +38,7 @@ async function loadYaml(lines: readonly string[]): Promise<Context> {
 
   context = new Context()
   context.baseUrl = pathToFileURL(root).href + '/'
-  await context.plugin(Loader)
+  await context.use(Loader)
   context.loader.builtins.include = Include
   const modules = new Map<string, unknown>([
     ['@deepseek-ai/dsh-session-store', SessionStore],
@@ -80,7 +80,7 @@ describe('real Loader composition', () => {
     session.append('step/start', { turn: 1, step: 1 })
     session.append('step/end', { turn: 1, step: 1 })
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-    expect(loaded.sessionProjections.snapshot(session).values.sessionStats)
+    expect(loaded.sessionProjections.getProjections(session).values.sessionStats)
       .toMatchObject({ turns: 1, steps: 1 })
   })
 

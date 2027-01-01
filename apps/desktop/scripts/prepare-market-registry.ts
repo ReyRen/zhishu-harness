@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import { desktopTargetBuildPaths, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
 import { prepareOfflineDependencies } from '../../../market-registry/prepare-offline-dependencies.mjs'
 import { prepareMindWorkbench } from '../../../market-registry/prepare-mind-workbench.mjs'
+import { prepareReviewedPlugins } from '../../../market-registry/prepare-reviewed-plugins.mjs'
 import { prepareVisualWorkflow } from '../../../market-registry/prepare-visual-workflow.mjs'
 import { prepareWorkflowRuntime } from '../../../market-registry/prepare-workflow-runtime.mjs'
 
@@ -35,6 +36,7 @@ async function main(): Promise<void> {
   cpSync(catalog, join(output, 'plugins.json'))
   cpSync(workbenches, join(output, 'workbenches.json'))
   cpSync(tarballs, join(output, 'tarballs'), { recursive: true })
+  await prepareReviewedPlugins(join(output, 'tarballs'))
   await prepareMindWorkbench(join(output, 'tarballs'))
   await prepareVisualWorkflow(join(output, 'tarballs'), {
     cacheDir: join(APP_ROOT, '.desktop-build', 'downloads', 'market-dependencies'), allowDownload: true,

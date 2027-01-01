@@ -2,30 +2,30 @@ import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
-import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import LlmRuntime, { type ToolCallId, type GenerateOptions, LlmAdapter, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { type SessionId } from '@deepseek-ai/dsh-session'
 import SessionStore from '@deepseek-ai/dsh-session-store'
-import SessionPersistence, { type SessionHandle, type SessionPersistenceSnapshot } from '@deepseek-ai/dsh-session-persistence'
+import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { TOOL_ABORTED_BEFORE_DISPATCH } from '@deepseek-ai/dsh-tools'
 import * as checkpointPolicy from '../src/index.ts'
 
 const contexts: Context[] = []
 
-// The policy only requires the service's presence; it flushes through
-// `ctx.sessions`, so no handle is ever opened in these tests.
-class TestPersistence extends SessionPersistence {
-  create(): Promise<SessionHandle> { return Promise.reject(new Error('not used')) }
-  open(): Promise<SessionHandle> { return Promise.reject(new Error('not used')) }
-  flush(): Promise<void> { return Promise.resolve() }
-  stat(): Promise<SessionPersistenceSnapshot | undefined> { return Promise.resolve(undefined) }
-  list(): Promise<readonly SessionPersistenceSnapshot[]> { return Promise.resolve([]) }
+/** Mount the JSONL backend on a temporary root the context's disposal removes, so every live Session of the test is stored. */
+async function mountPersistence(ctx: Context): Promise<void> {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-checkpoint-policy-'))
+  ctx.effect(() => () => rm(root, { recursive: true, force: true }), 'session-checkpoint-policy.spec mountPersistence()')
+  await ctx.use(JsonlSessionPersistence, { root, compression: 'none' })
 }
 
 class RecordingAdapter extends LlmAdapter {
@@ -39,23 +39,21 @@ class RecordingAdapter extends LlmAdapter {
 async function setup(): Promise<Context> {
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(LlmRuntime)
-  await ctx.plugin(PersistedSessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
-  await ctx.plugin(TestPersistence)
-  await ctx.plugin(checkpointPolicy)
+  await ctx.use(SessionStore)
+  await ctx.use(LlmRuntime)
+  await ctx.use(PersistedSessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SystemPrompt)
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
+  await mountPersistence(ctx)
+  await ctx.use(checkpointPolicy)
   return ctx
 }
 
-/** A Store-published Session on this test's Memory data scope; TestPersistence only satisfies the service-presence requirement. */
-async function liveSession(ctx: Context, id: SessionId): Promise<Awaited<ReturnType<typeof createLiveSession>>> {
-  const memory = ctx.isolate('sessionData')
-  await memory.plugin(MemorySessionDataService)
-  return createLiveSession(memory, { id })
+/** A Store-published Session stored through the mounted JSONL backend; the policy flushes it through `ctx.sessions`. */
+function liveSession(ctx: Context, id: SessionId): ReturnType<typeof createLiveSession> {
+  return createLiveSession(ctx, { id })
 }
 
 async function drain(stream: AsyncIterable<StreamChunk>): Promise<void> {
@@ -229,7 +227,7 @@ describe('session-checkpoint-policy tool and step boundaries', () => {
     })
     await executeToolFixture(ctx, {
       callId: brandString<ToolCallId>('nested-1'), name: 'nested', arguments: {}, agent,
-      parent: { token: Symbol('outer') as never, environment: undefined },
+      parent: { token: Symbol('outer') as never, host: undefined },
       signal: new AbortController().signal,
     })
     expect(flushes).toBe(0)
@@ -254,19 +252,19 @@ describe('session-checkpoint-policy lifecycle', () => {
   it('removes its wrappers when the owning fiber is disposed', async () => {
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(LlmRuntime)
-    await ctx.plugin(PersistedSessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(SystemPrompt)
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolRegistry)
-    await ctx.plugin(TestPersistence)
+    await ctx.use(SessionStore)
+    await ctx.use(LlmRuntime)
+    await ctx.use(PersistedSessionDataService)
+    await ctx.use(SessionProjectionRegistry)
+    await ctx.use(SystemPrompt)
+    await ctx.use(ToolRuntime)
+    await ctx.use(NativeToolRegistry)
+    await mountPersistence(ctx)
     const session = await liveSession(ctx, brandString<SessionId>('disposed-policy'))
     let flushes = 0
     ctx.on('session/flush', () => { flushes += 1 })
     ctx.llm.registerAdapter(['mock'], new RecordingAdapter([]))
-    const fiber = await ctx.plugin(checkpointPolicy)
+    const fiber = await ctx.use(checkpointPolicy)
     await drain(ctx.llm.stream({ provider: 'mock', model: 'mock', messages: [], sessionId: session.id }))
     expect(flushes).toBe(1)
     await fiber.dispose()

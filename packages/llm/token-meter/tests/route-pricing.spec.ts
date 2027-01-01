@@ -80,7 +80,7 @@ interface Harness {
 async function harness(pricing: (model: string) => LlmImageRequestPricing | undefined): Promise<Harness> {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
-  await ctx.plugin(MemorySessionDataService)
+  await ctx.use(MemorySessionDataService)
   new SessionProjectionRegistry(ctx)
   ctx.provide('attachments', {
     fileHostPath: (ref: FileAttachmentRef) => `/host/${ref.name}`,
@@ -90,7 +90,7 @@ async function harness(pricing: (model: string) => LlmImageRequestPricing | unde
   } as never)
   const llm = new LlmRuntime(ctx)
   llm.registerAdapter(['mock'], new PricingAdapter(pricing))
-  await ctx.plugin(TokenMeter)
+  await ctx.use(TokenMeter)
   const meter = ctx.tokenMeter
   return {
     ctx,
@@ -158,7 +158,7 @@ describe('request projection pricing', () => {
     expect(measurement.baseline.kind).toBe('estimated')
     expect(measurement.surfaceTokens).toBe(expectedNode)
     expect(measurement.totalTokens).toBe(expectedNode)
-    const breakdown = ctx.sessionProjections.snapshot(session).values.contextBreakdown
+    const breakdown = ctx.sessionProjections.getProjections(session).values.contextBreakdown
     expect(breakdown).toEqual({ systemTokens: 0, toolsTokens: 0, messageTokens: estimateMessage(message) })
     expect(breakdown?.messageTokens).not.toBe(measurement.surfaceTokens)
   })
@@ -238,7 +238,7 @@ describe('request projection pricing', () => {
     expect(after.totalTokens).toBeLessThan(before.totalTokens)
     expect(after.nodes.map(node => node.seq)).toEqual(before.nodes.map(node => node.seq))
     expect(after.nodes.map(node => node.heuristicTokens)).toEqual(before.nodes.map(node => node.heuristicTokens))
-    const breakdown = ctx.sessionProjections.snapshot(session).values.contextBreakdown
+    const breakdown = ctx.sessionProjections.getProjections(session).values.contextBreakdown
     expect(breakdown?.messageTokens).toBe(after.nodes.reduce((total, node) => total + node.heuristicTokens, 0))
     const restored = await createUnpublishedSession(ctx, {
       id: brandString<SessionId>('offloaded-restored'),

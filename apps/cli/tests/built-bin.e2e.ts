@@ -613,7 +613,7 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
     }
   }, SPAWN_TIMEOUT_MS + 30_000)
 
-  it('runs the headless profile through its app-owned task positional', async () => {
+  it.each(['default', 'native'] as const)('runs the built headless profile with %s tools', async (mode) => {
     const apiKey = 'built-dsh-headless-key'
     const server = await startMockLlmServer({
       sequence: ['reasoning_success'],
@@ -623,7 +623,8 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
     })
     const home = mkdtempSync(join(tmpdir(), 'dsh-built-headless-'))
     try {
-      const result = await runBuiltBin(['--profile', 'headless', 'answer', 'from', 'the', 'published', 'entry'], {
+      const patches = mode === 'native' ? ['--patch', join(repoRoot, 'apps/cli/config/examples/native.patch.yml')] : []
+      const result = await runBuiltBin(['--profile', 'headless', ...patches, 'answer', 'from', 'the', 'published', 'entry'], {
         DSH_HOME: home,
         DSH_TELEMETRY_DISABLED: '1',
         DEEPSEEK_API_KEY: apiKey,
@@ -632,9 +633,18 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
       expect(result.code, result.stderr).toBe(0)
       expect(result.stdout).toBe('published headless profile reached the mock')
       expect(result.stderr).toBe('dsh: reasoning:\nInspecting the published entry.')
-      expect(server.requests.length).toBeGreaterThan(0)
       expect(server.requests.every(request => request.path === '/v1/messages')).toBe(true)
-      expect(JSON.stringify(server.requests.map(request => request.body))).toContain('answer from the published entry')
+      // The background title request has no tools and may arrive before the task.
+      const task = server.requests.find(({ body }) => typeof body === 'object' && body !== null
+        && 'tools' in body && Array.isArray(body.tools) && body.tools.length > 0)?.body
+      expect(JSON.stringify(task)).toContain('answer from the published entry')
+      if (mode === 'default') {
+        expect(task).toMatchObject({ tools: [{ name: 'run_code' }] })
+        expect(JSON.stringify(task)).toContain('tools.read')
+      } else {
+        expect(task).toHaveProperty('tools', expect.arrayContaining([expect.objectContaining({ name: 'read' })]))
+        expect(task).not.toHaveProperty('tools', expect.arrayContaining([expect.objectContaining({ name: 'run_code' })]))
+      }
     } finally {
       await server.close()
       rmSync(home, { recursive: true, force: true })
@@ -1232,7 +1242,6 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
       expect(code).toBe(0)
       expect(stderr).toBe('')
       expect(stdout).toContain("name: '@deepseek-ai/dsh-agent-loop'")
-      expect(stdout).toContain('agents: []')
       expect(stdout).toContain('# == @deepseek-ai/dsh-base')
       expect(stdout).toContain("name: '@deepseek-ai/dsh-host-webserver'")
       expect(existsSync(join(home, 'profiles', 'node_modules'))).toBe(false)
@@ -1295,6 +1304,7 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
         ['attachment-local', '@deepseek-ai/dsh-attachment-local'],
         ['tool-fs', '@deepseek-ai/dsh-tool-fs'],
         ['working-directory', '@deepseek-ai/dsh-working-directory'],
+        ['working-directory-context', '@deepseek-ai/dsh-working-directory-context'],
         ['session-projection', '@deepseek-ai/dsh-session-projection'],
         ['token-meter', '@deepseek-ai/dsh-token-meter'],
         ['compaction-basic', '@deepseek-ai/dsh-compaction-basic'],
@@ -1335,10 +1345,7 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
       writeFileSync(profilePatch, [
         '- id: agent-loop',
         '  config:',
-        '    agents:',
-        '      - id: personal',
-        '        provider: personal-provider',
-        '        model: personal-model',
+        '    maxParallelToolCalls: 4',
         '- id: absent-row',
         '  config:',
         '    x: 1',
@@ -1348,10 +1355,7 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
       writeFileSync(overlay, [
         '- id: agent-loop',
         '  config:',
-        '    agents:',
-        '      - id: configured',
-        '        provider: configured-provider',
-        '        model: configured-model',
+        '    maxParallelToolCalls: 7',
         '',
       ].join('\n'))
       const { stdout, code, stderr } = await runBuiltBin(
@@ -1359,8 +1363,8 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
         { DSH_HOME: home },
       )
       expect(code).toBe(0)
-      expect(stdout).toContain('provider: configured-provider')
-      expect(stdout).not.toContain('personal-provider')
+      expect(stdout).toContain('maxParallelToolCalls: 7')
+      expect(stdout).not.toContain('maxParallelToolCalls: 4')
       // Both layers patched the row; the comment lists them in application order.
       expect(stdout).toContain(`patched by ${profilePatch}, ${overlay}`)
       expect(stderr).toContain('patch: entry "absent-row" not found')

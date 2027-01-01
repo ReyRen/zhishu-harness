@@ -89,11 +89,11 @@ it.each(['provider', 'root', 'consumer-first'] as const)('preserves the final ev
   const { context: ctx, provider } = await storage.mount('sqlite')
   const entered = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
   onTestFinished(() => { release.resolve(undefined) })
-  const consumer = await ctx.plugin({ name: 'final-writer', inject: ['sessionPersistence', 'sessions'],
+  const consumer = await ctx.use({ name: 'final-writer', inject: ['sessionPersistence', 'sessions'],
     async apply(consumerCtx: Context) {
       const sessions = consumerCtx.sessions
       // `final`'s data stays in the testkit Memory provider; the SQLite write handle below is created by this test alone.
-      await consumerCtx.plugin(MemorySessionDataService)
+      await consumerCtx.use(MemorySessionDataService)
       const provider = consumerCtx.get('sessionData')
       if (provider === undefined) throw new Error('the testkit Memory provider is not mounted on the consumer')
       const data = await provider.create(buildSessionHeader(SessionId('final')))
@@ -131,7 +131,8 @@ it.each(['provider', 'root', 'consumer-first'] as const)('preserves the final ev
   // Immediate inspection after a microtask only checks the known consumer barrier.
   await Promise.resolve(undefined)
   expect(finished).toBe(false)
-  expect(ctx.events.dispatch('emit', ['session/event'])).toHaveLength(1)
+  // The SQLite writer's listener and the consumer's Memory provider's State Map drive are both still subscribed.
+  expect(ctx.events.dispatch('emit', ['session/event'])).toHaveLength(2)
   release.resolve(undefined)
   await stop
   await consumerStop

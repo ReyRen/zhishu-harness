@@ -64,21 +64,21 @@ async function opening(
 async function harness(): Promise<{ ctx: Context; sessionContext: Context }> {
   const ctx = new Context()
   ownedContexts.add(ctx)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(AgentRegistry)
-  await ctx.plugin(PersistedSessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
+  await ctx.use(SessionStore)
+  await ctx.use(AgentRegistry)
+  await ctx.use(PersistedSessionDataService)
+  await ctx.use(SessionProjectionRegistry)
   ctx.provide('tools', { register: () => () => {} } as never)
   await ctx.sessionProjections.register(agentPresetProjectionDefinition)
-  await ctx.plugin({ name: turnOutlineName, inject: turnOutlineInject, apply: turnOutlineApply })
-  await ctx.plugin({ name: sessionStatsName, inject: sessionStatsInject, apply: sessionStatsApply })
-  await ctx.plugin({
+  await ctx.use({ name: turnOutlineName, inject: turnOutlineInject, apply: turnOutlineApply })
+  await ctx.use({ name: sessionStatsName, inject: sessionStatsInject, apply: sessionStatsApply })
+  await ctx.use({
     name: toolTodoName,
     inject: toolTodoInject,
     Config: toolTodoConfig,
     apply: toolTodoApply,
   }, { allowParallelInProgress: false })
-  await ctx.plugin(TokenMeter)
+  await ctx.use(TokenMeter)
   // Build the remote (and with it the list owner that registers
   // `sessionListMetadata`) before any Session exists, so every registered unit
   // seeds a cell at `session/created`.
@@ -101,7 +101,7 @@ describe('session.list summary payload', () => {
     const { id } = await seedSession(ctx)
     const session = ctx.sessions.get(id)
     if (session === undefined) throw new Error('session was not created')
-    const everyWireKey = Object.keys(ctx.sessionProjections.snapshot(session).values)
+    const everyWireKey = Object.keys(ctx.sessionProjections.getProjections(session).values)
     // The fixture must actually exercise the excluded units.
     for (const key of SUMMARY_EXCLUDED_KEYS) expect(everyWireKey).toContain(key)
 
@@ -124,7 +124,7 @@ describe('session.list summary payload', () => {
     const { id } = await seedSession(ctx)
     const session = ctx.sessions.get(id)
     if (session === undefined) throw new Error('session was not created')
-    const everyValue = ctx.sessionProjections.snapshot(session).values
+    const everyValue = ctx.sessionProjections.getProjections(session).values
 
     const snapshot = await opening(ctx, id)
     for (const key of SUMMARY_EXCLUDED_KEYS) {

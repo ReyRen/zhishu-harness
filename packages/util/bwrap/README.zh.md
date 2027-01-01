@@ -1,5 +1,5 @@
 ---
-description: "Bubblewrap（bwrap）参数与 stderr 诊断，在 read-only 或 workspace-write 沙箱策略下限制 Linux 命令的文件写入；由 dsh-sandbox-local 与 dsh-environment 守护进程使用。"
+description: "Bubblewrap（bwrap）参数与 stderr 诊断，在 read-only 或 workspace-write 沙箱策略下限制 Linux 命令的文件写入；由 dsh-sandbox-local 与 dsh-exec-host 守护进程使用。"
 kind: "package-library"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-library"
 
 ## 概述
 
-使用 `dsh-util-bwrap` 在 Bubblewrap（`bwrap`）下运行 Linux 命令，使其只能写入沙箱策略允许的位置。`bwrapRunnerArgv` 返回位于 `--` 与命令之前的 `bwrap` 程序和 profile 参数；`bwrapProfileArgs` 只返回 profile 参数。`BWRAP_DENIAL_SIGNATURES` 与 `BWRAP_RUNNER_FAILURE_RULES` 让调用方区分被 profile 拒绝的写入与导致命令未能运行的 Bubblewrap 失败。[`dsh-sandbox-local`](../../sandbox/sandbox-local/README.zh.md) 为其 Linux `bwrap` runner 导入本库，[`dsh-environment`](../../experimental/environment/README.zh.md) 的守护进程为受限运行的命令导入本库；本库不注册任何服务。
+使用 `dsh-util-bwrap` 在 Bubblewrap（`bwrap`）下运行 Linux 命令，使其只能写入沙箱策略允许的位置。`bwrapRunnerArgv` 返回位于 `--` 与命令之前的 `bwrap` 程序和 profile 参数；`bwrapProfileArgs` 只返回 profile 参数。`BWRAP_DENIAL_SIGNATURES` 与 `BWRAP_RUNNER_FAILURE_RULES` 让调用方区分被 profile 拒绝的写入与导致命令未能运行的 Bubblewrap 失败。[`dsh-sandbox-local`](../../sandbox/sandbox-local/README.zh.md) 为其 Linux `bwrap` runner 导入本库，[`dsh-exec-host`](../../experimental/exec-host/README.zh.md) 的守护进程为受限运行的命令导入本库；本库不注册任何服务。
 
 ## 目录
 
@@ -29,7 +29,7 @@ kind: "package-library"
 
 ### 何时使用
 
-`dsh-sandbox-local` 在三处调用本库：其 Linux runner 链中的 `bwrap` 档、判断该档是否可用的探测，以及追加到操作方配置的 `runnerCommand` 之后的 profile 参数。`dsh-environment` 守护进程在两处调用本库：受限运行中每条命令的包装（携带两个诊断常量），以及其握手所报告 runner 背后的探测。Bubblewrap 端到端测试套件运行同一个只读 profile，以判断主机能否运行 `bwrap`。
+`dsh-sandbox-local` 在三处调用本库：其 Linux runner 链中的 `bwrap` 档、判断该档是否可用的探测，以及追加到操作方配置的 `runnerCommand` 之后的 profile 参数。`dsh-exec-host` 守护进程在两处调用本库：受限运行中每条命令的包装（携带两个诊断常量），以及其握手所报告 runner 背后的探测。Bubblewrap 端到端测试套件运行同一个只读 profile，以判断主机能否运行 `bwrap`。
 
 ### 入口
 
@@ -64,7 +64,7 @@ profile 限制文件写入与进程可见性；主机文件树的其余部分仍
 
 `--ro-bind / /` 使主机目录树可读且只读。`--dev /dev` 挂载全新的 `/dev`。`--unshare-pid` 配合 `--proc /proc` 为命令提供私有 PID 命名空间：命令可以管理自己的后代进程，但看不到主机进程，因此 `/proc/1/root` 等 procfs 链接无法绕过只读挂载。`--die-with-parent` 在启动 `bwrap` 的进程终止时杀死沙箱内的进程。[历史私有 PID 笔记](../../../.agents/notes/archived/bug-fix/2026-08-06-bwrap-private-pid-namespace.md)记录了 PID 命名空间为何私有。
 
-在 `workspace-write` 下，`--tmpfs /tmp` 把 `/tmp` 替换为命令退出时即消失的空文件系统，每个根目录各一个 `--bind`，使工作区根目录与每个显式额外目录可写。[`dsh-sandbox`](../../sandbox/sandbox/README.zh.md) 的 `workspaceWritableRoots` 提供经过规范化与去重的这些根目录，并对不可用的额外目录抛出 `SandboxInvalidRootError`。
+在 `workspace-write` 下，`--tmpfs /tmp` 把 `/tmp` 替换为命令退出时即消失的空文件系统，每个根目录各一个 `--bind`，使工作区根目录与每个显式额外目录可写。[`dsh-sandbox`](../../sandbox/sandbox/README.zh.md) 的 `workspaceWritableRoots` 提供经过规范化与去重的这些根目录，并对不可用的额外目录抛出 `SandboxInvalidRootError`。如果正在运行的可执行文件与已加载的 Bubblewrap 模块在 `/tmp` 下共有一个目录——例如在 `/tmp` 下挂载或解压的 AppImage——profile 会在私有 `/tmp` 之后、工作区挂载之前将该共享应用目录以只读方式挂回，使工作进程可以启动随包可执行文件并加载依赖库，同时其余临时文件仍不可见。
 
 ### 诊断
 
@@ -75,6 +75,7 @@ profile 限制文件写入与进程可见性；主机文件树的其余部分仍
 | 文件 | 职责 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | `bwrapProfileArgs`、`bwrapRunnerArgv`、`BWRAP_DENIAL_SIGNATURES` 与 `BWRAP_RUNNER_FAILURE_RULES` |
+| [`src/runtime.ts`](src/runtime.ts) | `temporaryRuntimeMount`：定位私有临时挂载遮住的、位于 `/tmp` 下的共享应用目录 |
 
 </details>
 
@@ -86,7 +87,7 @@ profile 限制文件写入与进程可见性；主机文件树的其余部分仍
 先读提供方，再读它实现的沙箱约定。
 
 - [本地沙箱提供方](../../sandbox/sandbox-local/README.zh.md)——选择并探测 `bwrap` runner，并在每条被包装的命令上携带这些诊断。
-- [执行环境](../../experimental/environment/README.zh.md)——在另一台机器上用 `bwrapRunnerArgv` 包装受限运行的每条命令的守护进程。
+- [执行宿主](../../experimental/exec-host/README.zh.md)——在另一台机器上用 `bwrapRunnerArgv` 包装受限运行的每条命令的守护进程。
 - [沙箱 seam 包](../../sandbox/sandbox/README.zh.md)——`SandboxPolicy`、`RunnerFailureRule` 与可写根目录的推导。
 - [进程沙箱子系统](../../../docs/subsystems/sandbox.zh.md)——模式、逐调用策略，以及拒绝与 runner 失败的分类。
 

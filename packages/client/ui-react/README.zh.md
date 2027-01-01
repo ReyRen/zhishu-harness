@@ -80,7 +80,9 @@ window.__ModuleLoader__.load({
 })
 ```
 
-入口登记把这五个分片文件列为 `deps`，`immediately` 层因此在 boot 内核创建任何 Loader 条目之前就把它们下载并登记好，消费者 require 任何 id 时它都已有应答。模块在第一次请求其 id 时才物化。在本包内，每个 id 只被打包进重新导出它的那个文件的分片；`react-dom`、`react-dom/client` 和 TanStack Virtual 的分片改为 require React 的分片，不再各自携带一份，因此页面上只有一个 React。
+入口登记把这五个分片文件列为 `deps`，`immediately` 层因此在 boot 内核创建任何 Loader 条目之前就把它们下载并登记好，消费者 require 任何 id 时它都已有应答。模块在第一次请求其 id 时才物化。
+
+对于本包提供的模块 id，Client 构建按真实路径匹配文件。即使包目录是符号链接，每个模块也只会打包进重新导出它的文件所对应的分片。如果两个 id 共用同一个源文件或编译产物，构建就会失败。`react-dom`、`react-dom/client` 和 TanStack Virtual 的分片都 require React 的分片，因此页面只使用一份 React。
 
 | 文件 | 作用 |
 |---|---|
@@ -99,7 +101,6 @@ window.__ModuleLoader__.load({
 - [Web 启动内核](../web/README.zh.md#the-shared-module-table) — 共享模块表，以及外壳自己预置的模块。
 - [Client 模块系统](../modules/README.zh.md#provided-module-ids) — 提供的模块 id、惰性物化和 `immediately` 层。
 - [Client 编写规则](../AGENTS.md#shared-modules-and-the-module-graph) — 插件 bundle 如何请求共享模块。
-- [决策记录](../../../.agents/notes/implemented/architecture/2026-11-28-react-runtime-as-a-client-row.zh.md) — 外壳为什么不含 React，以及声明为什么是登记上的字段。
 
 -----
 

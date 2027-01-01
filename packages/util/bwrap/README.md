@@ -1,5 +1,5 @@
 ---
-description: "Bubblewrap (bwrap) arguments and stderr diagnostics that confine a Linux command's file writes under a read-only or workspace-write sandbox policy; used by dsh-sandbox-local and the dsh-environment daemon."
+description: "Bubblewrap (bwrap) arguments and stderr diagnostics that confine a Linux command's file writes under a read-only or workspace-write sandbox policy; used by dsh-sandbox-local and the dsh-exec-host daemon."
 kind: "package-library"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Use `dsh-util-bwrap` to run a Linux command under Bubblewrap (`bwrap`) so that it writes only where a sandbox policy allows. `bwrapRunnerArgv` returns the `bwrap` program and profile arguments that precede `--` and the command; `bwrapProfileArgs` returns the profile arguments alone. `BWRAP_DENIAL_SIGNATURES` and `BWRAP_RUNNER_FAILURE_RULES` let a caller tell a write the profile denied from a Bubblewrap failure that stopped the command from running. [`dsh-sandbox-local`](../../sandbox/sandbox-local/README.md) imports this library for its Linux `bwrap` runner, and the daemon of [`dsh-environment`](../../experimental/environment/README.md) imports it for the commands of a confined run; the library registers no service.
+Use `dsh-util-bwrap` to run a Linux command under Bubblewrap (`bwrap`) so that it writes only where a sandbox policy allows. `bwrapRunnerArgv` returns the `bwrap` program and profile arguments that precede `--` and the command; `bwrapProfileArgs` returns the profile arguments alone. `BWRAP_DENIAL_SIGNATURES` and `BWRAP_RUNNER_FAILURE_RULES` let a caller tell a write the profile denied from a Bubblewrap failure that stopped the command from running. [`dsh-sandbox-local`](../../sandbox/sandbox-local/README.md) imports this library for its Linux `bwrap` runner, and the daemon of [`dsh-exec-host`](../../experimental/exec-host/README.md) imports it for the commands of a confined run; the library registers no service.
 
 ## Table of Contents
 
@@ -29,7 +29,7 @@ Import the builders when you construct a Bubblewrap invocation yourself. Mount [
 
 ### When to use it
 
-`dsh-sandbox-local` uses this library at three call sites: the `bwrap` rung of its Linux runner chain, the probe that decides whether that rung is usable, and the profile arguments it appends to an operator-configured `runnerCommand`. The `dsh-environment` daemon uses it at two: the wrap of each command of a confined run, which carries both diagnostic constants, and the probe behind the runners its handshake reports. The Bubblewrap end-to-end suites run the same read-only profile to decide whether the host can run `bwrap`.
+`dsh-sandbox-local` uses this library at three call sites: the `bwrap` rung of its Linux runner chain, the probe that decides whether that rung is usable, and the profile arguments it appends to an operator-configured `runnerCommand`. The `dsh-exec-host` daemon uses it at two: the wrap of each command of a confined run, which carries both diagnostic constants, and the probe behind the runners its handshake reports. The Bubblewrap end-to-end suites run the same read-only profile to decide whether the host can run `bwrap`.
 
 ### Entry point
 
@@ -64,7 +64,7 @@ The profile restricts file writes and process visibility; the rest of the host f
 
 `--ro-bind / /` makes the host tree readable and read-only. `--dev /dev` mounts a fresh `/dev`. `--unshare-pid` with `--proc /proc` gives the command a private PID namespace: the command manages its own descendants but cannot see host processes, so procfs links such as `/proc/1/root` cannot bypass the read-only mounts. `--die-with-parent` kills the sandboxed processes when the process that started `bwrap` dies. The [historical private-PID note](../../../.agents/notes/archived/bug-fix/2026-08-06-bwrap-private-pid-namespace.md) records why the PID namespace is private.
 
-Under `workspace-write`, `--tmpfs /tmp` replaces `/tmp` with an empty file system that disappears when the command exits, and one `--bind` per root makes the workspace root and each explicit extra directory writable. `workspaceWritableRoots` from [`dsh-sandbox`](../../sandbox/sandbox/README.md) supplies those roots canonical and deduplicated, and raises `SandboxInvalidRootError` for an unusable extra directory.
+Under `workspace-write`, `--tmpfs /tmp` replaces `/tmp` with an empty file system that disappears when the command exits, and one `--bind` per root makes the workspace root and each explicit extra directory writable. `workspaceWritableRoots` from [`dsh-sandbox`](../../sandbox/sandbox/README.md) supplies those roots canonical and deduplicated, and raises `SandboxInvalidRootError` for an unusable extra directory. If the running executable and the loaded Bubblewrap module share a directory under `/tmp` — for example an AppImage mounted or extracted under `/tmp` — the profile binds that shared application directory back read-only after the private `/tmp`, before the workspace mounts, so workers can start the packaged executable and load its libraries while other temporary files stay hidden.
 
 ### Diagnostics
 
@@ -75,6 +75,7 @@ Under `workspace-write`, `--tmpfs /tmp` replaces `/tmp` with an empty file syste
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | `bwrapProfileArgs`, `bwrapRunnerArgv`, `BWRAP_DENIAL_SIGNATURES`, and `BWRAP_RUNNER_FAILURE_RULES` |
+| [`src/runtime.ts`](src/runtime.ts) | `temporaryRuntimeMount`, which finds the shared application directory under `/tmp` hidden by the private temp mount |
 
 </details>
 
@@ -86,7 +87,7 @@ Under `workspace-write`, `--tmpfs /tmp` replaces `/tmp` with an empty file syste
 Read the provider first, then the sandbox contract it implements.
 
 - [Local sandbox provider](../../sandbox/sandbox-local/README.md) — selects and probes the `bwrap` runner and carries these diagnostics on each wrapped command.
-- [Execution environments](../../experimental/environment/README.md) — the daemon that wraps each command of a confined run with `bwrapRunnerArgv` on another machine.
+- [Execution hosts](../../experimental/exec-host/README.md) — the daemon that wraps each command of a confined run with `bwrapRunnerArgv` on another machine.
 - [Sandbox seam package](../../sandbox/sandbox/README.md) — `SandboxPolicy`, `RunnerFailureRule`, and the writable-root derivation.
 - [Process sandbox subsystem](../../../docs/subsystems/sandbox.md) — modes, per-call policy, and denial and runner-failure classification.
 

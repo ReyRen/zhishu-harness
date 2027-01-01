@@ -5,5 +5,7 @@ htpasswd
 /*.tgz
 /tarballs/dsh-mind-workbench-*-zhishu.*.tgz
 /tarballs/dsh-visual-workflow-*-zhishu.*.tgz
+/tarballs/zhishu-dsh-paper-reader-1.6.1-zhishu.1.tgz
+/tarballs/dsh-dify-migrator-0.4.0-zhishu.2.tgz
 /tarballs/.cache/
 /tarballs/*zhishu-runtime.1.tgz

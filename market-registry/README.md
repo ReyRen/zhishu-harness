@@ -8,6 +8,10 @@ There is no public-registry proxy. A package absent from Verdaccio fails to inst
 
 ## Available packages
 
+For DSH `0.4.1-alpha.1`, the catalog offers separate releases of Paper Reader, Dify Migrator, Visual Workflow and Mind Workbench. [The packaging script](prepare-reviewed-plugins.mjs) pins the reviewed Host version. Paper Reader uses the current layout, workspace and sidebar plugins. Mind Workbench uses the Zhishu workbench overlay. Visual Workflow depends on the same Dify Migrator release as the catalog.
+
+Existing profile lockfiles can still resolve the old packages, including Workflow `1.4.0-zhishu.1`. The Host skips incompatible releases at startup. Update each installed plugin in the plugin manager and restart when prompted. No version exemptions are added. A future Host version requires a new compatibility review.
+
 The mind-map adaptation is built from the hash-pinned upstream archive and the reviewed patch in `patches/` by `prepare-mind-workbench.mjs`. Registry startup, container preparation, and Desktop packaging generate the same distinct package version; generated archives are not committed. Canvas saves keep unsaved edits pending, skip unchanged documents, and exclude stale polls from external-update notices. Genuine newer writes still require an explicit canvas reload.
 
 Visual Workflow is assembled from a pinned compiled-source archive by [`prepare-visual-workflow.mjs`](prepare-visual-workflow.mjs). Released packages delegate GUI and file route admission to the Host's current Connection through a compatibility method. Container and Desktop packaging prepare the complete dependencies and quantized `bge-small-zh-v1.5` model, checking every model file's SHA-256. Users install into their own profile from Settings → Plugin market. Workflow data lives in `DSH_HOME/visual-workflow` and survives removal. The registry retains byte-identical `0.11.1-zhishu.1`, `1.1.1-zhishu.1`, and `1.3.0-zhishu.1` archives for existing profile lockfiles.
@@ -19,13 +23,13 @@ Install Dify Migrator from Settings → Plugin market to use its `scan` and `con
 | Package | Version | Source |
 | --- | --- | --- |
 | `open-sea-skin` | 1.2.6 | Community npm; tarball in `tarballs/` |
-| `@zhishu/dsh-paper-reader` | 1.6.0 | Plugin “论文伴读”; Zhishu build based on upstream v1.6.0 |
+| `@zhishu/dsh-paper-reader` | 1.6.1-zhishu.1 | Paper Reader based on upstream v1.6.0 |
 | `pdfjs-dist` | 6.3.289 | Runtime dependency of `dsh-paper-reader` |
 | `@typesafe-ai/sdk` | 0.6.0 | Runtime dependency of `dsh-paper-reader` |
 | `undici` | 8.10.2 | Runtime dependency of `dsh-paper-reader` |
-| `dsh-visual-workflow` | 1.4.0-zhishu.1 | Visual Workflow plugin based on [upstream 1.4.0](https://github.com/etoilestar/dsh-Visual-Workflow/commit/3d350053e4b6ecf5282a6c74e6ac48765b39038c) |
-| `dsh-dify-migrator` | 0.4.0-zhishu.1 | Installable compiler bundle based on [upstream 0.4.0](https://github.com/etoilestar/dsh-dify-migrator/commit/6d8223001e359ee22fb6d4784039352ade67b8ec) |
-| `dsh-mind-workbench` | 1.0.16-zhishu.1 | Workbench “DSH 思维导图工作台”, Zhishu adaptation of upstream 1.0.15 |
+| `dsh-visual-workflow` | 1.4.0-zhishu.2 | Visual Workflow plugin based on [upstream 1.4.0](https://github.com/etoilestar/dsh-Visual-Workflow/commit/3d350053e4b6ecf5282a6c74e6ac48765b39038c) |
+| `dsh-dify-migrator` | 0.4.0-zhishu.2 | Installable compiler bundle based on [upstream 0.4.0](https://github.com/etoilestar/dsh-dify-migrator/commit/6d8223001e359ee22fb6d4784039352ade67b8ec) |
+| `dsh-mind-workbench` | 1.0.16-zhishu.2 | Workbench “DSH 思维导图工作台”, Zhishu adaptation of upstream 1.0.15 |
 | `dsh-xiaohongshu-note-workbench` | 0.1.1 | Workbench “小红书笔记创作”, packed from GitHub source commit |
 | `dsh-bianqu-workbench` | 0.1.1 | Workbench “编曲工作台”, packed from GitHub source commit |
 | `@deepseek-ai/schemastery` | 3.18.2 | Runtime dependency of several workbenches |
