@@ -1,5 +1,5 @@
 /** Private-registry version of the reviewed Web compatibility patch. */
-export declare const mindWorkbenchVersion: '1.0.16-zhishu.1'
+export declare const mindWorkbenchVersion: '1.0.16-zhishu.2'
 
 /**
  * Prepare a reproducible archive beside the original upstream package.

@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import { setTimeout as delay } from 'node:timers/promises'
 import { prepareMindWorkbench } from './prepare-mind-workbench.mjs'
+import { prepareReviewedPlugins } from './prepare-reviewed-plugins.mjs'
 import { prepareVisualWorkflow } from './prepare-visual-workflow.mjs'
 import { prepareWorkflowRuntime } from './prepare-workflow-runtime.mjs'
 
@@ -193,6 +194,7 @@ function serveCatalog() {
   })
 }
 
+await prepareReviewedPlugins(join(root, 'tarballs'))
 await prepareMindWorkbench(join(root, 'tarballs'))
 await prepareVisualWorkflow(join(root, 'tarballs'))
 await prepareWorkflowRuntime(join(root, 'tarballs'))

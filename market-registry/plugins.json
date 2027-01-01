@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-18",
+  "updated": "2027-01-01",
   "count": 4,
   "categories": {
     "theme": {
@@ -40,7 +40,7 @@
         "en": "Paper-reading companion: literature library, PDF reader, and tutor-style study. Answers cite page numbers; click to jump back and highlight the source. Zhishu build based on upstream v1.6.0."
       },
       "npm": "@zhishu/dsh-paper-reader",
-      "version": "1.6.0",
+      "version": "1.6.1-zhishu.1",
       "install": "dsh plugin --profile web add @zhishu/dsh-paper-reader",
       "added": "2026-11-04"
     },
@@ -54,7 +54,7 @@
         "en": "Convert Dify tool packages and Xinference model providers offline. Install the command-line compiler separately or upload .difypkg or ZIP files from Visual Workflow’s Dify migration action."
       },
       "npm": "dsh-dify-migrator",
-      "version": "0.4.0-zhishu.1",
+      "version": "0.4.0-zhishu.2",
       "install": "dsh plugin --profile web add dsh-dify-migrator",
       "added": "2026-11-18"
     },
@@ -68,7 +68,7 @@
         "en": "Compose Agent workflows, import Dify workflows, and migrate compatible tools and Xinference model providers in batches. The offline package includes the migrator, runtime dependencies, and a local embedding model."
       },
       "npm": "dsh-visual-workflow",
-      "version": "1.4.0-zhishu.1",
+      "version": "1.4.0-zhishu.2",
       "install": "dsh plugin --profile web add dsh-visual-workflow",
       "added": "2026-11-16"
     }

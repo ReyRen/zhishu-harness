@@ -6,10 +6,16 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { create, extract } from 'tar'
 import { workflowRuntimeVersions } from './prepare-workflow-runtime.mjs'
+import { reviewedDshVersion } from './prepare-reviewed-plugins.mjs'
 
 /** Private-registry release of the Web-authenticated, offline Workflow package. */
-export const visualWorkflowVersion = '1.4.0-zhishu.1'
+export const visualWorkflowVersion = '1.4.0-zhishu.2'
 
+const workflow140 = {
+  upstreamVersion: '1.4.0',
+  archive: new URL('./sources/dsh-visual-workflow-3d35005.tgz', import.meta.url),
+  sourceHash: '2446bcbb9f1e7cef1fb4c6cc6b0f682536af4c165a0e050996d0182fd3d6c355',
+}
 const retainedReleases = [{
   version: '0.11.1-zhishu.1', upstreamVersion: '0.11.0',
   archive: new URL('./sources/dsh-visual-workflow-420d89c.tgz', import.meta.url),
@@ -26,12 +32,13 @@ const retainedReleases = [{
   sourceHash: 'f43dc3dd7ce82af93b144304378bed23e6ceeb3ab05e18037026b7a4aa6f3791',
   outputHash: '20dd81725c020d7598407c1bb7dcdc9cd5326fba00444da46a471ca7173e7033',
   dependencies: { 'dsh-dify-migrator': '0.3.0-zhishu.1', yaml: '2.8.1' },
+}, {
+  ...workflow140, version: '1.4.0-zhishu.1',
+  dependencies: { 'dsh-dify-migrator': '0.4.0-zhishu.1', yaml: '2.8.1' },
 }]
 const currentRelease = {
-  version: visualWorkflowVersion, upstreamVersion: '1.4.0',
-  archive: new URL('./sources/dsh-visual-workflow-3d35005.tgz', import.meta.url),
-  sourceHash: '2446bcbb9f1e7cef1fb4c6cc6b0f682536af4c165a0e050996d0182fd3d6c355',
-  dependencies: { 'dsh-dify-migrator': '0.4.0-zhishu.1', yaml: '2.8.1' },
+  ...workflow140, version: visualWorkflowVersion, dsh: reviewedDshVersion,
+  dependencies: { 'dsh-dify-migrator': '0.4.0-zhishu.2', yaml: '2.8.1' },
 }
 const modelWeight = 'onnx/model_quantized.onnx'
 
@@ -50,7 +57,7 @@ export async function prepareVisualWorkflow(tarballsDir, { cacheDir = process.en
 /**
  * Preserve the reviewed payload and reject any change to an archive referenced by existing lockfiles.
  * @param {string} tarballsDir - Output directory.
- * @param {{version: string, upstreamVersion: string, archive: URL, sourceHash: string, outputHash?: string, dependencies?: Record<string, string>}} release - Pinned source, dependencies, and retained archive checksum.
+ * @param {{version: string, upstreamVersion: string, archive: URL, sourceHash: string, outputHash?: string, dsh?: string, dependencies?: Record<string, string>}} release - Pinned source, dependencies, and retained archive checksum.
  * @param {{cacheDir: string, allowDownload: boolean}} options - Packaging cache and download permission.
  * @returns {Promise<string>} Complete installable archive.
  */
@@ -98,7 +105,7 @@ async function prepareRelease(tarballsDir, release, { cacheDir, allowDownload })
     Object.assign(manifest.dependencies, release.dependencies)
     manifest.dependencies['@huggingface/transformers'] = workflowRuntimeVersions['@huggingface/transformers']
     manifest.repository = { type: 'git', url: 'https://github.com/etoilestar/dsh-Visual-Workflow.git' }
-    manifest.engines = { ...manifest.engines, dsh: '>=0.2.2-rc.2 <0.3.0-0' }
+    manifest.engines = { ...manifest.engines, dsh: release.dsh ?? '>=0.2.2-rc.2 <0.3.0-0' }
     manifest.optionalDependencies = { mysql2: '3.24.6', pg: '8.23.1' }
     delete manifest.private
     delete manifest.devDependencies

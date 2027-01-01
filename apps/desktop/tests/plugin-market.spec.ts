@@ -1,10 +1,12 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { prepareReviewedPlugins } from '../../../market-registry/prepare-reviewed-plugins.mjs'
 import {
+  marketStoragePackages,
   packagedPluginMarketRoot,
   pluginMarketHostEnvironment,
   pluginMarketPackages,
@@ -40,17 +42,25 @@ describe('desktop plugin market', () => {
     expect(packagedPluginMarketRoot(join(import.meta.dirname, 'missing-market'))).toBeUndefined()
   })
 
-  it('seeds installable metadata from the catalog tarballs', () => {
+  it('seeds the reviewed catalog versions while keeping previous archives installable', async () => {
     const storage = mkdtempSync(join(tmpdir(), 'plugin-market-'))
     directories.push(storage)
+    const tarballs = mkdtempSync(join(tmpdir(), 'plugin-market-tarballs-'))
+    directories.push(tarballs)
+    for (const filename of ['open-sea-skin-1.2.6.tgz', 'zhishu-dsh-paper-reader-1.6.0.tgz', 'dsh-dify-migrator-0.4.0-zhishu.1.tgz']) {
+      copyFileSync(join(SOURCE, 'tarballs', filename), join(tarballs, filename))
+    }
+    await prepareReviewedPlugins(tarballs)
     const packages = pluginMarketPackages(join(SOURCE, 'plugins.json'))
     expect(packages.map(item => `${item.name}@${item.version}`)).toEqual([
       'open-sea-skin@1.2.6',
-      '@zhishu/dsh-paper-reader@1.6.0',
-      'dsh-visual-workflow@1.3.0-zhishu.1',
+      '@zhishu/dsh-paper-reader@1.6.1-zhishu.1',
+      'dsh-dify-migrator@0.4.0-zhishu.2',
+      'dsh-visual-workflow@1.4.0-zhishu.2',
     ])
     // Workflow's complete model archive is assembled at packaging time and installed by the offline container smoke.
-    seedPluginMarketStorage(storage, join(SOURCE, 'tarballs'), packages.filter(item => item.name !== 'dsh-visual-workflow'))
+    const catalog = packages.filter(item => item.name !== 'dsh-visual-workflow')
+    seedPluginMarketStorage(storage, tarballs, marketStoragePackages(tarballMarketPackages(tarballs), catalog))
     const metadata = JSON.parse(readFileSync(join(storage, 'open-sea-skin', 'package.json'), 'utf8')) as {
       versions: Record<string, { dist: { tarball: string } }>
       'dist-tags': { latest: string }
@@ -62,18 +72,26 @@ describe('desktop plugin market', () => {
       versions: Record<string, { dist: { tarball: string } }>
       'dist-tags': { latest: string }
     }
-    expect(paper['dist-tags'].latest).toBe('1.6.0')
-    expect(paper.versions['1.6.0']?.dist.tarball).toBe(
-      'http://127.0.0.1:4873/@zhishu/dsh-paper-reader/-/zhishu-dsh-paper-reader-1.6.0.tgz',
+    expect(paper['dist-tags'].latest).toBe('1.6.1-zhishu.1')
+    expect(paper.versions['1.6.0']).toBeDefined()
+    expect(paper.versions['1.6.1-zhishu.1']?.dist.tarball).toBe(
+      'http://127.0.0.1:4873/@zhishu/dsh-paper-reader/-/zhishu-dsh-paper-reader-1.6.1-zhishu.1.tgz',
     )
     const index = JSON.parse(readFileSync(join(storage, '.verdaccio-db.json'), 'utf8')) as { list: string[]; secret: string }
-    expect(index.list).toEqual(['open-sea-skin', '@zhishu/dsh-paper-reader'])
+    expect(index.list.sort()).toEqual(['@zhishu/dsh-paper-reader', 'dsh-dify-migrator', 'open-sea-skin'])
+    const dify = JSON.parse(readFileSync(join(storage, 'dsh-dify-migrator', 'package.json'), 'utf8')) as {
+      'dist-tags': { latest: string }
+    }
+    expect(dify['dist-tags'].latest).toBe('0.4.0-zhishu.2')
+    for (const version of ['0.4.0-zhishu.1', '0.4.0-zhishu.2']) {
+      expect(readFileSync(join(storage, 'dsh-dify-migrator', `dsh-dify-migrator-${version}.tgz`)).byteLength).toBeGreaterThan(0)
+    }
     expect(index.secret).toHaveLength(32)
   })
 
   it('names the workbench packages published from the private catalog', () => {
     expect(workbenchMarketPackages(join(SOURCE, 'workbenches.json')).map(item => `${item.name}@${item.version}`)).toEqual([
-      'dsh-mind-workbench@1.0.16-zhishu.1',
+      'dsh-mind-workbench@1.0.16-zhishu.2',
       'dsh-xiaohongshu-note-workbench@0.1.1',
       'dsh-bianqu-workbench@0.1.1',
     ])
@@ -109,7 +127,7 @@ describe('desktop plugin market', () => {
     writeFileSync(join(root, 'registry-metadata.json'), JSON.stringify({ [filename]: {
       manifest, publishedAt: '2026-01-01T00:00:00.000Z',
     } }))
-    const packages = tarballMarketPackages(root)
+    const packages = marketStoragePackages(tarballMarketPackages(root), [{ name: manifest.name, version: manifest.version }])
     seedPluginMarketStorage(join(root, 'storage'), root, packages)
     const result = JSON.parse(readFileSync(join(root, 'storage', '@example/runtime/package.json'), 'utf8')) as {
       time: Record<string, string>

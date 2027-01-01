@@ -118,7 +118,7 @@ export async function verifyDifyMigration(request, authority, home, exerciseWork
   const imported = createRequire(join(plugin, 'package.json'))
   const entry = pathToFileURL(imported.resolve('dsh-dify-migrator'))
   const manifest = JSON.parse(await readFile(new URL('../package.json', entry), 'utf8'))
-  assert.equal(manifest.version, '0.4.0-zhishu.1')
+  assert.equal(manifest.version, '0.4.0-zhishu.2')
   const upload = async (name, mode) => {
     const archive = await fixture(mode)
     return { method: 'POST', body: JSON.stringify({ args: { name, base64: archive.toString('base64') } }),
