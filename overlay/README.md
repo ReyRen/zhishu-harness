@@ -41,7 +41,7 @@ overlay/
 
 `dsh-market` does not contain the market implementation. The private repository root and Desktop Host pin `dshmarket@1.66.22` for source/container and packaged Desktop installations respectively. Both assemblies provide their own selected Cordis, Schemastery and DSH peers. The public CLI package carries no platform-only plugin dependencies. The market is not written into the user profile. If a profile later installs `dshmarket` itself, startup skips this insert so the Cordis id `dsh-market` is registered once.
 
-The private build patches the market's settings peer range to include DSH `0.4.1-alpha.1` explicitly. The CLI installation test checks all three pinned plugins against the running DSH version. Review the settings integration again before adding another version.
+The private build accepts any DSH version for the preinstalled market's optional settings peer. Other plugins keep their own compatibility checks. The CLI tests exercise the installed manifests, and the container smoke test checks the market routes.
 
 `meow-memory` loads the same version pinned by both private assemblies for every Web profile. Platform Web and Desktop use the private Host manifest to build the official installation package table, including these plugins and their shared core dependencies. Its global state uses DSH-home storage and its project databases stay in each Workspace. The overlay's standard `package.json` bundle declaration lets a profile's own installed bundle replace the default insert without registering it twice. The market overlay uses the same declaration. It is not added to the private catalog. See [container memory](../docker/README.md#default-memory) for persistence and offline verification.
 
