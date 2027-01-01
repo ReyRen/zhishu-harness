@@ -41,6 +41,8 @@ overlay/
 
 `dsh-market` 里没有市场实现。私有仓库根目录和 Desktop Host 分别为源码/容器与桌面安装包锁定 `dshmarket@1.66.22`。两个装配环境各自提供选定的 Cordis、Schemastery 和 DSH peer 依赖。公开 CLI 包不携带平台专用插件依赖。市场不写入用户 profile。如果用户之后又在插件页安装了同名包，启动时会跳过这条插入，避免 Cordis id `dsh-market` 注册两次。
 
+私有构建通过补丁把 DSH `0.4.1-alpha.1` 加入市场插件的设置依赖兼容范围。CLI 安装测试会核对三个预装插件与当前运行版本的兼容性。后续增加兼容版本前，需要重新验证设置功能。
+
 `meow-memory` 为所有 Web profile 加载两个私有装配环境中锁定的同一版本。平台 Web 和 Desktop 使用私有 Host 清单建立官方安装包表，其中包括这些插件及其共享的核心依赖。全局状态使用 DSH-home 存储，项目数据库留在各工作区中。overlay 的标准 `package.json` 组合包声明允许 profile 自行安装的组合包替代默认插入，不会重复注册。市场 overlay 也使用同样的声明。它不写入私有源目录。持久化位置和离线验证见[容器记忆说明](../docker/README.zh.md#default-memory)。
 
 [WeKnora overlay](weknora/README.zh.md) 向所有 Web 和 Desktop 对话提供知识库工具，无需用户安装。它使用的后端凭证与浏览器 SSO 分开配置。

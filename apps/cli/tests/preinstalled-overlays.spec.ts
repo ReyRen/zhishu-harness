@@ -2,7 +2,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
-import { createRuntimeResolution, loadProfileDirectory } from '@deepseek-ai/dsh-app-boot'
+import { createRuntimeResolution, evaluatePluginCompatibility, loadProfileDirectory } from '@deepseek-ai/dsh-app-boot'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished } from 'vitest'
@@ -56,7 +56,9 @@ describe('platform plugin distribution', () => {
       expect(published.dependencies[name]).toBeUndefined()
       for (const resolveFrom of [cliRequire, hostRequire]) {
         const installed = resolveFrom.resolve(`${name}/package.json`)
-        expect(manifest(installed).version).toBe(version)
+        const pinned = manifest(installed)
+        expect(pinned.version).toBe(version)
+        expect(evaluatePluginCompatibility(pinned)).toBeUndefined()
         const pluginRequire = createRequire(installed)
         for (const peer of name === 'dshmarket'
           ? ['@deepseek-ai/cordis', '@deepseek-ai/schemastery', '@deepseek-ai/dsh-settings']
