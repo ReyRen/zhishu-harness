@@ -24,10 +24,13 @@ export function apply(ctx) {
       const skills = [{ name: 'office', provider: skill.provider, resourceBase: skill.resourceBase, content: skill.content }]
       execFileSync(runtime.python, ['-I', '-B', join(import.meta.dirname, 'create-office.py'), message.directory],
         { timeout: 60000, stdio: 'pipe' })
-      const handle = await ctx.agents.create({ sessionId: 'office-image-smoke',
-        meta: { cwd: message.directory, agentPreset: 'standard' } })
+      const agentPreset = 'standard'
+      const handle = await ctx.agents.create({
+        sessionId: 'office-image-smoke', meta: { cwd: message.directory, agentPreset },
+        setup: async (agentCtx) => { await ctx.agentPresets.mount(agentCtx, agentPreset) },
+      })
       try {
-        await ctx.agentPresets.mount(handle.agent.ctx)
+        assert.equal(ctx.agentPresets.composedPreset(handle.agent.ctx), agentPreset)
         const tools = ['document_render', 'document_convert', 'document_recalculate']
         for (const name of tools) {
           assert.equal(ctx.tools.get(name, handle.agent), undefined, `${name} must stay hidden before loading office skill`)
