@@ -6,6 +6,7 @@ import { buildSessionHeader, SESSION_FORMAT_VERSION } from '../../packages/core/
 import SessionStore from '../../packages/core/session-store/lib/index.js'
 import PersistedSessionDataService from '../../packages/session/session-data-persisted/lib/index.js'
 import SessionProjectionRegistry from '../../packages/session/session-projection/lib/index.js'
+import { MemorySessionDataService, restoreCheckpoint } from '../../packages/test-support/agent-loop-testkit/lib/index.js'
 import { installSelection, selectionProjection } from '../../overlay/weknora/selection.mjs'
 
 test('real Session projections gate new calls, cancel active retrieval after clearing, and stop work on unload', { timeout: 5000 }, async t => {
@@ -78,18 +79,20 @@ test('real Session projections gate new calls, cancel active retrieval after cle
 
 test('real cold restore discards the old single-selection checkpoint and refolds unchanged command history', async t => {
   const ctx = new Context()
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(SessionProjectionRegistry)
   t.after(() => ctx.fiber.dispose())
+  await ctx.use(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
   await ctx.sessionProjections.register(selectionProjection)
-  const rows = { zhishuKnowledge: { ver: 1, seq: 1, val: { selection: { knowledgeBaseId: 'kb-a' }, pending: {} } } }
-  assert.equal(ctx.sessionProjections.restoreFloor(rows), 0)
+  const rows = { zhishuKnowledge: { ver: 1, seq: 1, val: { selection: { knowledgeBaseId: 'kb-stale' }, pending: {} } } }
   const events = [
     { seq: 0, time: 0, type: 'command/run', data: { commandId: 'old', name: 'knowledge', args: ' kb-a' } },
     { seq: 1, time: 1, type: 'command/done', data: { commandId: 'old', kind: 'success' } },
   ]
   const header = { version: SESSION_FORMAT_VERSION, id: 'knowledge-restore', createdAt: 0, isSeeded: false }
-  const restored = ctx.sessionProjections.restore(rows, events, 0, header, 0)
+  const log = { header, events, inheritedEventCount: 0, eventState: 'detached' }
+  const restored = restoreCheckpoint(ctx, rows, log)
+  assert.deepEqual(restored, restoreCheckpoint(ctx, {}, log))
   assert.deepEqual(restored.snapshot.values.zhishuKnowledge, { knowledgeBaseIds: ['kb-a'] })
   assert.equal(restored.checkpoint.zhishuKnowledge.ver, 2)
 })
